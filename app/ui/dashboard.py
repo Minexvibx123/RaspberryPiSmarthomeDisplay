@@ -660,24 +660,3 @@ class DashboardCanvas(QWidget):
     def _on_entity_updated(self, entity_id: str, new_state: dict) -> None:
         for inst in self.widget_instances.values():
             inst.on_state_changed(entity_id, new_state)
-
-
-class ConnectionBadge(QLabel):
-    def __init__(self, state_manager, parent=None):
-        super().__init__(parent)
-        self.state_manager = state_manager
-        self.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        state_manager.connection_status_changed.connect(self._update)
-        self._update(state_manager.connected)
-
-    def _update(self, connected: bool) -> None:
-        if connected:
-            self.setObjectName("connectionBadgeOk")
-            self.setText("\u25CF Home Assistant verbunden")
-        else:
-            since = self.state_manager.seconds_since_last_connection()
-            suffix = f" (zuletzt vor {int(since)}s)" if since else ""
-            self.setObjectName("connectionBadgeBad")
-            self.setText(f"\u26A0 Verbindung verloren{suffix}")
-        self.style().unpolish(self)
-        self.style().polish(self)

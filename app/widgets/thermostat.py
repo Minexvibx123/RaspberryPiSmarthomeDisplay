@@ -4,6 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
+from app.ui import design
 from app.widgets.base import BaseWidget, PropertyDef
 
 
@@ -34,12 +35,12 @@ class ThermostatWidget(BaseWidget):
         self.content_layout.addWidget(self.name_label)
 
         row = QHBoxLayout()
-        self.minus_btn = QPushButton("-")
+        self.minus_btn = QPushButton("−")
         self.plus_btn = QPushButton("+")
         for b in (self.minus_btn, self.plus_btn):
             b.setFixedSize(44, 44)
             b.setStyleSheet(
-                f"QPushButton {{ font-size: 22px; border-radius: 22px; background: rgba(255,255,255,20); color: {self.get_prop('text_color', '#FFFFFF')}; }}"
+                f"QPushButton {{ font-size: 22px; border-radius: 22px; min-height: 0; padding: 0; background: {design.rgba(self.get_prop('text_color'), 0.1)}; color: {self.get_prop('text_color', '#FFFFFF')}; }}"
             )
         self.temp_label = QLabel("--")
         self.temp_label.setAlignment(Qt.AlignCenter)
@@ -55,7 +56,7 @@ class ThermostatWidget(BaseWidget):
 
         self.current_label = QLabel("Ist: --")
         self.current_label.setAlignment(Qt.AlignCenter)
-        self.current_label.setStyleSheet("color: #AAAAAA; font-size: 12px; border: none; background: transparent;")
+        self.current_label.setStyleSheet(f"color: {design.token('text_secondary')}; font-size: 12px; border: none; background: transparent;")
         self.content_layout.addWidget(self.current_label)
 
     def refresh_from_state(self) -> None:

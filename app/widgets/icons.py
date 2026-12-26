@@ -68,6 +68,14 @@ _ICON_ALIASES = {
     "coin": {"fa6s": "coins", "mdi6": "cash-multiple", "ph": "coins", "ri": "coins-line"},
     "quote": {"fa6s": "quote-left", "mdi6": "format-quote-open", "ph": "quotes", "ri": "quote-text"},
     "smile": {"fa6s": "face-smile", "mdi6": "emoticon-happy", "ph": "smiley", "ri": "emotion-happy-line"},
+    "back": {"fa6s": "arrow-left", "mdi6": "arrow-left", "ph": "arrow-left", "ri": "arrow-left-line"},
+    "globe": {"fa6s": "globe", "mdi6": "web", "ph": "globe", "ri": "global-line"},
+    "bell": {"fa6s": "bell", "mdi6": "bell-outline", "ph": "bell", "ri": "notification-3-line"},
+    "message": {"fa6s": "message", "mdi6": "message-text-outline", "ph": "chat-text", "ri": "message-2-line"},
+    "edit": {"fa6s": "pen", "mdi6": "pencil-outline", "ph": "pencil-simple", "ri": "pencil-line"},
+    "palette": {"fa6s": "palette", "mdi6": "palette-outline", "ph": "palette", "ri": "palette-line"},
+    "apps": {"fa6s": "table-cells", "mdi6": "apps", "ph": "dots-nine", "ri": "apps-2-line"},
+    "archive": {"fa6s": "box-archive", "mdi6": "archive-outline", "ph": "archive", "ri": "archive-line"},
     "currency": {"fa6s": "dollar-sign", "mdi6": "currency-usd", "ph": "currency-dollar", "ri": "money-dollar-circle-line"},
 }
 
@@ -91,6 +99,7 @@ ICON_NAMES: list[str] = [
     "media", "scene", "drop", "wind", "leaf", "speaker",
     "wifi", "cpu", "calendar", "shield", "vacuum", "fan", "lock", "person",
     "coin", "quote", "smile", "currency",
+    "back", "bell", "message", "edit", "palette", "apps", "archive", "globe",
 ]
 
 
@@ -144,6 +153,7 @@ def paint_icon(painter: QPainter, name: str, rect: QRectF, color: QColor) -> Non
             painter.drawPath(path)
     elif name in ("cloud", "storm", "rain", "snow"):
         path = QPainterPath()
+        path.setFillRule(Qt.FillRule.WindingFill)
         path.addEllipse(QPointF(cx - r * 0.35, cy), r * 0.4, r * 0.4)
         path.addEllipse(QPointF(cx + r * 0.15, cy - r * 0.15), r * 0.5, r * 0.5)
         path.addEllipse(QPointF(cx + r * 0.55, cy + r * 0.05), r * 0.35, r * 0.35)
@@ -235,13 +245,16 @@ def paint_icon(painter: QPainter, name: str, rect: QRectF, color: QColor) -> Non
             painter.drawEllipse(QPointF(cx - r * 0.7, cy + r * dy), r * 0.08, r * 0.08)
             painter.drawLine(QPointF(cx - r * 0.45, cy + r * dy), QPointF(cx + r * 0.75, cy + r * dy))
     elif name == "gear":
-        painter.drawEllipse(QPointF(cx, cy), r * 0.4, r * 0.4)
         import math
-        for i in range(8):
-            angle = math.radians(i * 45)
-            x1, y1 = cx + math.cos(angle) * r * 0.55, cy + math.sin(angle) * r * 0.55
-            x2, y2 = cx + math.cos(angle) * r * 0.9, cy + math.sin(angle) * r * 0.9
-            painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+        outline = QPainterPath()
+        for step in range(32):
+            radius = r * (0.88 if step % 4 in (0, 1) else 0.64)
+            angle = math.radians(step * 11.25 - 5.6)
+            point = QPointF(cx + radius * math.cos(angle), cy + radius * math.sin(angle))
+            outline.moveTo(point) if step == 0 else outline.lineTo(point)
+        outline.closeSubpath()
+        painter.drawPath(outline)
+        painter.drawEllipse(QPointF(cx, cy), r * 0.26, r * 0.26)
     elif name == "media":
         painter.drawEllipse(QPointF(cx, cy), r * 0.85, r * 0.85)
         path = QPainterPath()
@@ -355,6 +368,47 @@ def paint_icon(painter: QPainter, name: str, rect: QRectF, color: QColor) -> Non
     elif name == "currency":
         painter.drawArc(QRectF(cx - r * 0.8, cy - r * 0.55, r * 1.2, r * 1.0), 30 * 16, 200 * 16)
         painter.drawArc(QRectF(cx - r * 0.4, cy - r * 0.45, r * 1.2, r * 1.0), 210 * 16, 200 * 16)
+    elif name == "back":
+        painter.drawLine(QPointF(cx - r * 0.75, cy), QPointF(cx + r * 0.75, cy))
+        painter.drawPolyline([QPointF(cx - r * 0.1, cy - r * 0.65), QPointF(cx - r * 0.75, cy), QPointF(cx - r * 0.1, cy + r * 0.65)])
+    elif name == "bell":
+        body = QPainterPath(QPointF(cx - r * 0.75, cy + r * 0.45))
+        body.lineTo(cx + r * 0.75, cy + r * 0.45)
+        body.quadTo(cx + r * 0.55, cy + r * 0.2, cx + r * 0.55, cy - r * 0.2)
+        body.cubicTo(cx + r * 0.55, cy - r * 1.0, cx - r * 0.55, cy - r * 1.0, cx - r * 0.55, cy - r * 0.2)
+        body.quadTo(cx - r * 0.55, cy + r * 0.2, cx - r * 0.75, cy + r * 0.45)
+        painter.drawPath(body)
+        painter.drawArc(QRectF(cx - r * 0.25, cy + r * 0.45, r * 0.5, r * 0.45), 180 * 16, 180 * 16)
+    elif name == "message":
+        bubble = QPainterPath()
+        bubble.addRoundedRect(QRectF(cx - r * 0.85, cy - r * 0.75, r * 1.7, r * 1.25), r * 0.3, r * 0.3)
+        painter.drawPath(bubble)
+        painter.drawPolyline([QPointF(cx - r * 0.4, cy + r * 0.5), QPointF(cx - r * 0.4, cy + r * 0.9), QPointF(cx + r * 0.05, cy + r * 0.5)])
+        painter.drawLine(QPointF(cx - r * 0.45, cy - r * 0.32), QPointF(cx + r * 0.45, cy - r * 0.32))
+        painter.drawLine(QPointF(cx - r * 0.45, cy + r * 0.06), QPointF(cx + r * 0.15, cy + r * 0.06))
+    elif name == "edit":
+        painter.drawPolygon([QPointF(cx - r * 0.75, cy + r * 0.75), QPointF(cx - r * 0.65, cy + r * 0.25), QPointF(cx + r * 0.35, cy - r * 0.75),
+                             QPointF(cx + r * 0.75, cy - r * 0.35), QPointF(cx - r * 0.25, cy + r * 0.65)])
+    elif name == "palette":
+        painter.drawEllipse(QPointF(cx, cy), r * 0.82, r * 0.82)
+        painter.setBrush(color)
+        painter.setPen(Qt.PenStyle.NoPen)
+        for dx, dy in ((-0.4, -0.15), (0.0, -0.45), (0.4, -0.15), (0.25, 0.35)):
+            painter.drawEllipse(QPointF(cx + r * dx, cy + r * dy), r * 0.13, r * 0.13)
+    elif name == "apps":
+        painter.setBrush(color)
+        painter.setPen(Qt.PenStyle.NoPen)
+        for dx in (-0.62, 0.0, 0.62):
+            for dy in (-0.62, 0.0, 0.62):
+                painter.drawEllipse(QPointF(cx + r * dx, cy + r * dy), r * 0.17, r * 0.17)
+    elif name == "globe":
+        painter.drawEllipse(QPointF(cx, cy), r * 0.85, r * 0.85)
+        painter.drawEllipse(QPointF(cx, cy), r * 0.36, r * 0.85)
+        painter.drawLine(QPointF(cx - r * 0.85, cy), QPointF(cx + r * 0.85, cy))
+    elif name == "archive":
+        painter.drawRoundedRect(QRectF(cx - r * 0.85, cy - r * 0.75, r * 1.7, r * 0.45), r * 0.1, r * 0.1)
+        painter.drawRoundedRect(QRectF(cx - r * 0.7, cy - r * 0.3, r * 1.4, r * 1.05), r * 0.1, r * 0.1)
+        painter.drawLine(QPointF(cx - r * 0.25, cy + r * 0.05), QPointF(cx + r * 0.25, cy + r * 0.05))
     else:
         # generic fallback: rounded square
         painter.drawRoundedRect(QRectF(cx - r * 0.7, cy - r * 0.7, r * 1.4, r * 1.4), r * 0.25, r * 0.25)

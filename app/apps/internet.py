@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QWidget,
 )
 
+from app.core.dates import short_date
 from app.apps.kit import AppContext, AppPage, big_button, card
 from app.core.http_fetch import fetch
 
@@ -53,7 +54,7 @@ def weather(ctx: AppContext) -> QWidget:
                 item.widget().deleteLater()
         for index, day in enumerate(daily.get("time", [])[:7]):
             frame, layout = card()
-            name = datetime.fromisoformat(day).strftime("%a %d.%m.")
+            name = short_date(datetime.fromisoformat(day))
             for line, style in ((name, "font-weight: 700;"),
                                 (_WEATHER.get(daily["weather_code"][index], "–"), ""),
                                 (f"{daily['temperature_2m_max'][index]:.0f}° / {daily['temperature_2m_min'][index]:.0f}°",

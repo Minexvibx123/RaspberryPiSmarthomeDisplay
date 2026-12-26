@@ -29,6 +29,7 @@ class HomeAssistantWebSocket(QObject):
     state_changed = Signal(str, dict)  # entity_id, new state dict
     connection_status = Signal(bool)
     command_result = Signal(int, bool, object, str)
+    subscription_event = Signal(int, object)  # subscription id, event payload
 
     def __init__(self, base_url: str, token: str):
         super().__init__()
@@ -45,6 +46,7 @@ class HomeAssistantWebSocket(QObject):
         self._thread.state_changed.connect(self.state_changed.emit)
         self._thread.connection_status.connect(self.connection_status.emit)
         self._thread.command_result.connect(self.command_result.emit)
+        self._thread.subscription_event.connect(self.subscription_event.emit)
         self._thread.start()
 
     def send_command(self, command: dict) -> Optional[int]:
@@ -65,6 +67,7 @@ class _WebSocketThread(QThread):
     state_changed = Signal(str, dict)
     connection_status = Signal(bool)
     command_result = Signal(int, bool, object, str)
+    subscription_event = Signal(int, object)  # subscription id, event payload
 
     def __init__(self, url: str, token: str):
         super().__init__()
@@ -136,6 +139,8 @@ class _WebSocketThread(QThread):
                 new_state = event["data"].get("new_state")
                 if new_state:
                     self.state_changed.emit(new_state["entity_id"], new_state)
+            else:
+                self.subscription_event.emit(int(data.get("id", -1)), event)
         elif msg_type == "result":
             error = data.get("error", {})
             error_message = error.get("message", "") if isinstance(error, dict) else str(error)

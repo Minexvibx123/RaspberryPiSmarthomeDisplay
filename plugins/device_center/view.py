@@ -48,8 +48,11 @@ class DeviceCenterView(QWidget):
         self._refresh_timer.timeout.connect(self.refresh)
         if self.state_manager:
             self.state_manager.entities_loaded.connect(self.refresh)
-            self.state_manager.entity_updated.connect(lambda *_args: self._refresh_timer.start(120))
+            self.state_manager.entity_updated.connect(self._schedule_refresh)
         self.refresh()
+
+    def _schedule_refresh(self, *_args) -> None:
+        self._refresh_timer.start(120)
 
     def refresh(self, *_args) -> None:
         selected = self.selected_entity_id()

@@ -113,7 +113,7 @@ class ConsoleWidget(BaseWidget):
         for entry in entries:
             raw_when = str(entry.get("when", ""))
             try:
-                ts = datetime.fromisoformat(raw_when.replace("Z", "+00:00")).strftime("%H:%M:%S")
+                ts = datetime.fromisoformat(raw_when.replace("Z", "+00:00")).astimezone().strftime("%H:%M:%S")
             except ValueError:
                 ts = "??:??:??"
             who = entry.get("name") or entry.get("entity_id") or "?"

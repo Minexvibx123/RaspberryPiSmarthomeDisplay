@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 from app.apps.catalog import CATEGORIES, AppCatalog
 from app.apps.kit import card
 from app.plugins import installer
-from app.widgets.icons import IconGlyph
+from app.ui.shell import AppBar, AppIcon, enable_touch_scroll
 
 _DOWNLOADS: set[QThread] = set()
 SOURCE_LABEL = {"builtin": "Mitgeliefert", "plugin": "Plugin", "repo": "Aus Repository"}
@@ -38,19 +38,16 @@ class AppStore(QWidget):
         self.catalog = catalog
         self.plugins_root = catalog.plugin_manager.plugins_root
         root = QVBoxLayout(self)
-        top = QHBoxLayout()
-        back = QPushButton("\u2190 Zurück zu Apps")
-        back.clicked.connect(self.exit_requested.emit)
-        title = QLabel("App-Store")
-        title.setStyleSheet("font-size: 26px; font-weight: 800;")
+        root.setContentsMargins(0, 0, 0, 0)
         self.repo_button = QPushButton("Aus Repository …")
+        self.repo_button.setObjectName("chip")
         self.repo_button.clicked.connect(self.ask_repository)
-        top.addWidget(back)
-        top.addWidget(title, 1, Qt.AlignmentFlag.AlignCenter)
-        top.addWidget(self.repo_button)
-        root.addLayout(top)
+        bar = AppBar("App-Store", [self.repo_button])
+        bar.back.connect(self.exit_requested.emit)
+        root.addWidget(bar)
 
         filters = QHBoxLayout()
+        filters.setContentsMargins(24, 0, 24, 4)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Apps suchen")
         self.category = QComboBox()
@@ -64,7 +61,7 @@ class AppStore(QWidget):
         self.status.setWordWrap(True)
         root.addWidget(self.status)
 
-        self.scroll = QScrollArea()
+        self.scroll = enable_touch_scroll(QScrollArea())
         self.scroll.setWidgetResizable(True)
         root.addWidget(self.scroll, 1)
         catalog.changed.connect(self.refresh)
@@ -75,6 +72,8 @@ class AppStore(QWidget):
         category = self.category.currentText()
         container = QWidget()
         layout = QVBoxLayout(container)
+        layout.setContentsMargins(24, 4, 24, 16)
+        layout.setSpacing(10)
         shown = 0
         for entry in self.catalog.entries():
             haystack = f"{entry.name} {entry.description} {entry.author} {entry.id}".casefold()
@@ -90,8 +89,8 @@ class AppStore(QWidget):
     def _row(self, entry) -> QWidget:
         frame, outer = card()
         row = QHBoxLayout()
-        glyph = IconGlyph(entry.icon, "#FFFFFF")
-        glyph.setFixedSize(40, 40)
+        row.setSpacing(16)
+        glyph = AppIcon(entry.id, entry.icon, 56)
         details = QVBoxLayout()
         name = QLabel(entry.name)
         name.setStyleSheet("font-size: 17px; font-weight: 800;")

@@ -219,3 +219,30 @@ Dateien gibt – der Benutzer muss dafür Mitglied der Gruppe `video` sein
 ## Lizenz
 
 MIT, siehe [LICENSE](LICENSE).
+
+## Bedienung
+
+| Geste | Wirkung |
+| --- | --- |
+| Statusleiste oben antippen oder herunterziehen | Schnelleinstellungen und Benachrichtigungen |
+| Balken unten antippen | Startseite |
+| Vom Balken nach oben wischen | Alle Apps |
+| Benachrichtigung zur Seite wischen | Schließen, auch in Home Assistant |
+
+Dauerhafte Benachrichtigungen aus Home Assistant (`persistent_notification`) erscheinen
+automatisch als Banner und in der Leiste. Plugins nutzen dieselbe Stelle über
+`services.resolve("notifications").post(id, titel, text)`.
+
+Mit `"icon"` in der `manifest.json` bekommt eine Plugin-App ihr eigenes Symbol
+(Namen siehe `ICON_NAMES` in `app/widgets/icons.py`).
+
+### Oberfläche testen
+
+Nur in einer Entwicklungskopie, nicht im laufenden Panel:
+
+```bash
+.venv/bin/python scripts/test-ui.py                  # Bedientest mit Touch-Ereignissen
+.venv/bin/python scripts/render-ui.py /tmp/bilder    # Ansichten als PNG
+```
+
+Beide Skripte sperren Schaltbefehle (`scripts/readonly_mode.py`), im Haus passiert nichts.

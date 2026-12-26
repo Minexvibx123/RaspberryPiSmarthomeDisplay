@@ -114,6 +114,7 @@ class StateManager(QObject):
         self._requests: dict[str, _HARequest] = {}
         self._request_callbacks: dict[str, object] = {}
         self._websocket_callbacks: dict[int, object] = {}
+        self._subscriptions: dict[int, object] = {}
         self._request_pool = QThreadPool(self)
         self._request_pool.setMaxThreadCount(2)
         self._demo_timer: Optional[QTimer] = None
@@ -230,6 +231,28 @@ class StateManager(QObject):
             self._websocket_callbacks[request_id] = on_result
         return request_id
 
+    def subscribe(self, command: dict, on_event) -> Optional[int]:
+        """Start a WebSocket subscription. It ends with the connection, so callers
+        subscribe again whenever ``connection_status_changed`` reports True."""
+        subscription: list[int] = []
+
+        def on_result(success: bool, _result, error: str) -> None:
+            if not success:
+                logger.warning("Subscription '%s' failed: %s", command.get("type"), error)
+                if subscription:
+                    self._subscriptions.pop(subscription[0], None)
+
+        request_id = self.send_websocket_command(command, on_result)
+        if request_id is not None:
+            subscription.append(request_id)
+            self._subscriptions[request_id] = on_event
+        return request_id
+
+    def _on_subscription_event(self, request_id: int, event) -> None:
+        callback = self._subscriptions.get(request_id)
+        if callback and isinstance(event, dict):
+            callback(event)
+
     def cancel_websocket_command(self, request_id: int) -> None:
         self._websocket_callbacks.pop(request_id, None)
 
@@ -243,6 +266,7 @@ class StateManager(QObject):
             for callback in self._websocket_callbacks.values():
                 callback(False, None, "Home-Assistant-Verbindung unterbrochen")
             self._websocket_callbacks.clear()
+            self._subscriptions.clear()
         self.connection_status_changed.emit(is_connected)
 
     def _start_websocket(self) -> None:
@@ -252,6 +276,7 @@ class StateManager(QObject):
         self.ws.connection_status.connect(self._on_connection_status)
         self.ws.state_changed.connect(self._on_state_changed)
         self.ws.command_result.connect(self._on_websocket_command_result)
+        self.ws.subscription_event.connect(self._on_subscription_event)
         self.ws.start()
 
     def _on_websocket_command_result(self, request_id: int, success: bool,

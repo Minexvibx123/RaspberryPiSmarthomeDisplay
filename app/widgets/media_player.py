@@ -4,6 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout
 
+from app.apps.kit import tr
 from app.widgets.base import BaseWidget, PropertyDef
 from app.widgets.icons import IconGlyph
 
@@ -79,12 +80,7 @@ class MediaPlayerWidget(BaseWidget):
         is_playing = e.state == "playing"
         self.set_active(is_playing)
         
-        state_text = "idle"
-        if e.state == "playing":
-            state_text = "playing"
-        elif e.state == "paused":
-            state_text = "paused"
-        self.state_label.setText(state_text)
+        self.state_label.setText(tr(e.state))
         
         accent = self.get_prop("accent_color", "#4C8DFF")
         self.icon_label.set_color(accent if is_playing else "#777777")

@@ -1,12 +1,15 @@
 """One catalogue for bundled apps, plugin apps and apps installed from repositories."""
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QObject, Signal
 
+from app.widgets.icons import ICON_NAMES
 from app.apps import games, home, internet, tools
 from app.apps.kit import AppContext
 
@@ -82,6 +85,16 @@ BUILTIN_APPS: list[BuiltinApp] = [
 _BUILTIN_BY_ID = {app.id: app for app in BUILTIN_APPS}
 
 
+@lru_cache(maxsize=None)
+def _plugin_icon(plugin_dir) -> str:
+    """Optional "icon" of the manifest; unknown names fall back to the apps symbol."""
+    try:
+        name = json.loads((Path(plugin_dir) / "manifest.json").read_text(encoding="utf-8")).get("icon")
+    except (OSError, ValueError, AttributeError):
+        name = None
+    return name if name in ICON_NAMES else "apps"
+
+
 class AppCatalog(QObject):
     changed = Signal()
 
@@ -103,7 +116,7 @@ class AppCatalog(QObject):
             if info.category != "apps" and not from_repo:
                 continue
             result.append(AppEntry(
-                info.id, info.name, info.description, "Erweiterungen", "gear", info.version,
+                info.id, info.name, info.description, "Erweiterungen", _plugin_icon(info.plugin_dir), info.version,
                 info.author or "Unbekannt", "repo" if from_repo else "plugin",
                 info.state in ("enabled", "error"), info.error or "",
             ))

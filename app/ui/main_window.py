@@ -24,15 +24,19 @@ from app.core.settings import AppSettings
 from app.core.state_manager import StateManager
 from app.core.service_registry import ServiceRegistry
 from app.core.workflows import WorkflowEngine
+from app.core.dates import long_date
+from app.core.notifications import HomeAssistantNotifications, NotificationCenter
 from app.apps.catalog import AppCatalog
+from app.apps.kit import AppPage
 from app.plugins.manager import PluginManager
-from app.ui.dashboard import ConnectionBadge, DashboardCanvas
+from app.ui.dashboard import DashboardCanvas
 from app.ui.app_launcher import AppLauncher
 from app.ui.app_store import AppStore
 from app.ui.editor import EditorScreen
 from app.ui.navigation import NavigationBar
 from app.ui.settings_screen import SettingsScreen
 from app.ui.setup_wizard import SetupWizard
+from app.ui.shell import AppBar, GestureBar, Icon, Shell, StatusBar, Transition
 from app.ui.themes import ThemeManager
 from app.widgets.icons import IconGlyph, icon_qicon, set_icon_color, set_icon_pack
 
@@ -71,37 +75,27 @@ class CornerGestureZone(QWidget):
 class DashboardView(QWidget):
     """Normal (non-editor) run mode."""
 
-    def __init__(self, db, state_manager, settings, on_request_edit, on_request_settings, on_request_apps, on_navigate_page, design_size, parent=None):
+    def __init__(self, db, state_manager, settings, on_request_edit, on_navigate_page, design_size, parent=None):
         super().__init__(parent)
         self.db = db
         self.settings = settings
 
-        root = QVBoxLayout(self)
+        root = QHBoxLayout(self) if settings.navigation_style == "sidebar" else QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-
-        top_bar = QHBoxLayout()
-        top_bar.setContentsMargins(16, 10, 16, 4)
-        self.badge = ConnectionBadge(state_manager)
-        top_bar.addWidget(self.badge, 1)
-        settings_btn = QPushButton("\u2699")
-        settings_btn.setFixedSize(40, 40)
-        settings_btn.clicked.connect(on_request_settings)
-        top_bar.addWidget(settings_btn)
-        apps_btn = QPushButton("Apps")
-        apps_btn.clicked.connect(on_request_apps)
-        top_bar.addWidget(apps_btn)
-        root.addLayout(top_bar)
 
         self.canvas = DashboardCanvas(state_manager, db, design_size)
         self.canvas.set_edit_mode(False)
         self.canvas.navigate_requested.connect(on_navigate_page)
         self.canvas.page_swiped.connect(self._on_page_swiped)
-        root.addWidget(self.canvas, 1)
-
         self.nav_bar = NavigationBar(style=settings.navigation_style)
         self.nav_bar.page_selected.connect(self.load_page)
-        root.addWidget(self.nav_bar)
+        if settings.navigation_style == "sidebar":
+            root.addWidget(self.nav_bar)
+            root.addWidget(self.canvas, 1)
+        else:
+            root.addWidget(self.canvas, 1)
+            root.addWidget(self.nav_bar)
 
         self.corner_zone = CornerGestureZone(on_request_edit, self)
         self.corner_zone.move(0, 0)
@@ -134,17 +128,24 @@ class _StandbyOverlay(QWidget):
         self._background_label.lower()
         self._timer_label = QLabel(self)
         self._timer_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._timer_label.setStyleSheet("color: white; font-size: 48px; font-weight: 300;")
+        self._timer_label.setStyleSheet("color: white; font-size: 132px; font-weight: 200;")
         self._date_label = QLabel(self)
         self._date_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._date_label.setStyleSheet("color: rgba(255,255,255,150); font-size: 18px;")
+        self._date_label.setStyleSheet("color: rgba(255,255,255,190); font-size: 24px;")
         self._info_label = QLabel(self)
         self._info_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._info_label.setStyleSheet("color: rgba(255,255,255,190); font-size: 16px;")
+        self._notice_label = QLabel(self)
+        self._notice_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._notice_label.setStyleSheet("color: rgba(255,255,255,210); font-size: 18px; padding-top: 22px;")
         layout = QVBoxLayout(self)
+        layout.setSpacing(6)
+        layout.addStretch(1)
         layout.addWidget(self._timer_label, alignment=Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self._date_label, alignment=Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self._info_label, alignment=Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self._notice_label, alignment=Qt.AlignmentFlag.AlignCenter)
+        layout.addStretch(1)
         self._clock_timer = QTimer(self)
         self._clock_timer.timeout.connect(self._update_time)
         self._clock_timer.start(1000)
@@ -152,8 +153,12 @@ class _StandbyOverlay(QWidget):
         self._info_timer.timeout.connect(self._update_info)
         self._update_time()
 
+    def set_notice(self, count: int) -> None:
+        self._notice_label.setText("" if not count else "1 neue Benachrichtigung" if count == 1 else f"{count} neue Benachrichtigungen")
+
     def set_darkness(self, opacity_percent: int) -> None:
-        alpha = max(0, min(255, int(opacity_percent * 255 / 100)))
+        # below ~88 % the dashboard shines through the large clock
+        alpha = max(225, min(255, int(opacity_percent * 255 / 100)))
         pal = self.palette()
         pal.setColor(self.backgroundRole(), QColor(0, 0, 0, alpha))
         self.setPalette(pal)
@@ -216,7 +221,7 @@ class _StandbyOverlay(QWidget):
         from datetime import datetime
         now = datetime.now()
         self._timer_label.setText(now.strftime("%H:%M"))
-        self._date_label.setText(now.strftime("%A, %d. %B %Y"))
+        self._date_label.setText(long_date(now))
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -310,6 +315,8 @@ def _theme_json(theme: dict) -> str:
 
 
 class MainWindow(QMainWindow):
+    woke = Signal()  # the display was woken up from any standby state
+
     def __init__(self, app):
         super().__init__()
         self.app = app
@@ -340,7 +347,12 @@ class MainWindow(QMainWindow):
         self._applied_theme_json = _theme_json(self.theme_manager.active())
 
         self.stack = QStackedWidget()
-        self.setCentralWidget(self.stack)
+        self._frame = QWidget()
+        self._frame_layout = QVBoxLayout(self._frame)
+        self._frame_layout.setContentsMargins(0, 0, 0, 0)
+        self._frame_layout.setSpacing(0)
+        self._frame_layout.addWidget(self.stack, 1)
+        self.setCentralWidget(self._frame)
 
         self._standby_state = "NORMAL"
         self._touch_cursor_hidden = False
@@ -408,6 +420,15 @@ class MainWindow(QMainWindow):
         self.services.register("database", self.db)
         self.services.register("settings", self.settings)
         self.services.register("state_manager", self.state_manager)
+        self.notification_center = NotificationCenter(self)
+        self.notification_center.do_not_disturb = bool(self.db.get_setting("do_not_disturb", False))
+        self.state_manager.notification_center = self.notification_center
+        self.ha_notifications = HomeAssistantNotifications(self.state_manager, self.notification_center, self)
+        self.services.register("window", self)
+        self.services.register("notifications", self.notification_center)
+        self.services.register("ha_notifications", self.ha_notifications)
+        self.notification_center.changed.connect(self._update_standby_notice)
+        self._build_shell()
         plugins_root = Path(__file__).resolve().parent.parent.parent / "plugins"
         self.plugin_manager = PluginManager(self.db, self.services, plugins_root)
         self.plugin_manager.load_all()
@@ -423,8 +444,6 @@ class MainWindow(QMainWindow):
         self.dashboard_view = DashboardView(
             self.db, self.state_manager, self.settings,
             on_request_edit=self._request_edit_mode,
-            on_request_settings=self._show_settings,
-            on_request_apps=self._show_apps,
             on_navigate_page=self._navigate_to_page_name,
             design_size=design_size,
         )
@@ -437,11 +456,12 @@ class MainWindow(QMainWindow):
             plugin_manager=self.plugin_manager,
             on_icon_pack_changed=self._apply_icon_pack,
         )
-        self.settings_back_btn = QPushButton("\u2190 Zurück zum Panel")
-        self.settings_back_btn.clicked.connect(lambda: self.stack.setCurrentWidget(self.dashboard_view))
         settings_wrap = QWidget()
         wrap_layout = QVBoxLayout(settings_wrap)
-        wrap_layout.addWidget(self.settings_back_btn)
+        wrap_layout.setContentsMargins(0, 0, 0, 0)
+        settings_bar = AppBar("Einstellungen")
+        settings_bar.back.connect(self._go_home)
+        wrap_layout.addWidget(settings_bar)
         wrap_layout.addWidget(self.settings_screen, 1)
 
         for w in (self.dashboard_view, self.editor_screen, settings_wrap):
@@ -449,17 +469,125 @@ class MainWindow(QMainWindow):
         self.settings_wrap = settings_wrap
         self.app_catalog = AppCatalog(self.db, self.plugin_manager, self.state_manager)
         self.app_launcher = AppLauncher(self.app_catalog, self._open_app)
-        self.app_launcher.exit_requested.connect(lambda: self.stack.setCurrentWidget(self.dashboard_view))
+        self.app_launcher.exit_requested.connect(self._go_home)
         self.stack.addWidget(self.app_launcher)
         self.app_store = AppStore(self.app_catalog)
-        self.app_launcher.store_requested.connect(lambda: self.stack.setCurrentWidget(self.app_store))
-        self.app_store.exit_requested.connect(lambda: self.stack.setCurrentWidget(self.app_launcher))
+        self.app_launcher.store_requested.connect(lambda: self._switch_to(self.app_store))
+        self.app_store.exit_requested.connect(lambda: self._switch_to(self.app_launcher, opening=False))
         self.stack.addWidget(self.app_store)
         for i in range(self.stack.count()):
             self.stack.widget(i).setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
 
         self.dashboard_view.load_page(first_page_id)
         self.stack.setCurrentWidget(self.dashboard_view)
+
+    # ------------------------------------------------------------------ #
+    # system chrome
+    # ------------------------------------------------------------------ #
+    def _build_shell(self) -> None:
+        self.status_bar = StatusBar(self.state_manager, self.notification_center)
+        self.gesture_bar = GestureBar()
+        self.gesture_bar.home.connect(self._go_home)
+        self.gesture_bar.drawer.connect(self._show_apps)
+        self._frame_layout.insertWidget(0, self.status_bar)
+        self._frame_layout.addWidget(self.gesture_bar)
+        self.shell = Shell(self, self.notification_center)
+        self.shell.connect_status_bar(self.status_bar)
+        shade = self.shell.shade
+
+        def leaving(action):
+            def run() -> None:
+                shade.close_shade()
+                action()
+            return run
+
+        shade.add_tile("ha", "home", "Home Assistant", leaving(lambda: self._show_settings(1)))
+        shade.add_tile("theme", "palette", "Dunkles Design", self._toggle_dark)
+        shade.add_tile("dnd", "bell", "Nicht stören", self._toggle_do_not_disturb)
+        shade.add_tile("lights", "bulb", "Lichter", leaving(lambda: self._open_app("board_lights")))
+        shade.add_tile("edit", "edit", "Bearbeiten", leaving(self._request_edit_mode))
+        shade.add_tile("settings", "gear", "Einstellungen", leaving(self._show_settings))
+        shade.add_tile("apps", "apps", "Alle Apps", leaving(self._show_apps))
+        shade.add_tile("sleep", "night", "Display aus", leaving(self._sleep_now))
+        shade.refresh_tiles = self._refresh_tiles
+
+    def _refresh_tiles(self) -> None:
+        tiles = self.shell.shade.tiles
+        connected = self.state_manager.connected
+        tiles["ha"].set_state(connected, "Verbunden" if connected else "Getrennt")
+        dark = self.theme_manager.active().get("mode", "dark") == "dark"
+        tiles["theme"].set_state(dark, "An" if dark else "Aus")
+        quiet = self.notification_center.do_not_disturb
+        tiles["dnd"].set_state(quiet, "An" if quiet else "Aus")
+        lights = sum(1 for e in self.state_manager.entities.values() if e.domain == "light" and e.state == "on")
+        tiles["lights"].set_state(lights > 0, f"{lights} an" if lights else "Alle aus")
+
+    def _toggle_dark(self) -> None:
+        current = self.theme_manager.active()
+        mode = current.get("mode", "dark")
+        wanted = "light" if mode == "dark" else "dark"
+        self.db.set_setting(f"last_{mode}_theme", current.get("name", ""))
+        remembered = self.db.get_setting(f"last_{wanted}_theme", "")
+        choices = [t for t in self.theme_manager.all_themes() if t.config.get("mode", "dark") == wanted]
+        if not choices:
+            return
+        theme = next((t for t in choices if t.name == remembered), choices[0])
+        self.settings.theme_mode = wanted
+        self.theme_manager.set_active(theme.id)
+        self.theme_manager.apply(self.app, theme.config)
+        self._refresh_theme()
+        self.settings_screen.refresh_themes()
+        self._refresh_tiles()
+
+    def _toggle_do_not_disturb(self) -> None:
+        enabled = not self.notification_center.do_not_disturb
+        self.db.set_setting("do_not_disturb", enabled)
+        self.notification_center.set_do_not_disturb(enabled)
+        self._refresh_tiles()
+
+    def _update_standby_notice(self) -> None:
+        count = len(self.notification_center.items())
+        for overlay in (self._overlay, self._legacy_overlay):
+            overlay.set_notice(count)
+
+    def is_standby(self) -> bool:
+        return self._standby_state != "NORMAL" or self._legacy_active
+
+    def _sleep_now(self) -> None:
+        """Deliberate standby from the shade; the delay lets the tap finish first."""
+        if self.settings.standby_enabled:
+            QTimer.singleShot(400, self._enter_off)
+        else:
+            QTimer.singleShot(400, self._show_legacy_screensaver)
+
+    def _switch_to(self, target: QWidget, opening: bool = True) -> None:
+        current = self.stack.currentWidget()
+        if current is target:
+            return
+        running = getattr(self, "_transition", None)
+        if running is not None:
+            try:
+                running.finish()
+            except RuntimeError:  # already deleted by Qt
+                pass
+            self._transition = None
+        old = self.stack.grab() if self.isVisible() else None
+        self.stack.setCurrentWidget(target)
+        if old is None or old.isNull():
+            return
+        self._transition = Transition(self.stack, old, self.stack.grab(), opening)
+        self._transition.start()
+
+    def _go_home(self) -> None:
+        self.shell.close_shade()
+        if self.stack.currentWidget() is self.editor_screen:
+            return  # the editor has its own save/discard buttons
+        if self.stack.currentWidget() is self.dashboard_view:
+            pages = self.db.list_pages()
+            if pages and self.dashboard_view.canvas.current_page_id != pages[0].id:
+                self.dashboard_view.load_page(pages[0].id)
+            return
+        self._switch_to(self.dashboard_view, opening=False)
 
     def _apply_icon_pack(self, pack_id: str) -> None:
         set_icon_pack(pack_id)
@@ -507,34 +635,40 @@ class MainWindow(QMainWindow):
         if current is not None:
             self.dashboard_view.load_page(current)
 
-    def _show_settings(self) -> None:
-        self.stack.setCurrentWidget(self.settings_wrap)
+    def _show_settings(self, section: int | None = None) -> None:
+        if section is not None:
+            self.settings_screen.show_section(section)
+        self._switch_to(self.settings_wrap)
 
     def _show_apps(self) -> None:
-        self.stack.setCurrentWidget(self.app_launcher)
+        if self.stack.currentWidget() is not self.editor_screen:
+            self._switch_to(self.app_launcher)
 
     def _open_app(self, app_id: str) -> None:
         view = self.app_catalog.create_view(app_id, self)
         if view is None:
             self.app_launcher.refresh()
             return
-        index = getattr(self, "_plugin_app_index", None)
-        if index is not None:
-            old = self.stack.widget(index)
-            self.stack.removeWidget(old)
-            old.hide()
-            old.deleteLater()
-            self._plugin_app_index = None
+        previous = getattr(self, "_app_window", None)
         app_wrap = QWidget()
         app_wrap.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         wrap_layout = QVBoxLayout(app_wrap)
-        back_btn = QPushButton("\u2190 Zurück zu Apps")
-        back_btn.clicked.connect(lambda: self.stack.setCurrentWidget(self.app_launcher))
-        wrap_layout.addWidget(back_btn)
+        wrap_layout.setContentsMargins(0, 0, 0, 0)
+        wrap_layout.setSpacing(0)
+        entry = self.app_catalog.get(app_id)
+        bar = AppBar(entry.name if entry else app_id)
+        bar.back.connect(lambda: self._switch_to(self.app_launcher, opening=False))
+        if isinstance(view, AppPage):
+            view.title_label.hide()  # the app bar already shows the name
+        wrap_layout.addWidget(bar)
         wrap_layout.addWidget(view, 1)
         self.stack.addWidget(app_wrap)
-        self._plugin_app_index = self.stack.count() - 1
-        self.stack.setCurrentWidget(app_wrap)
+        self._app_window = app_wrap
+        self._switch_to(app_wrap)
+        if previous is not None:
+            self.stack.removeWidget(previous)
+            previous.hide()
+            previous.deleteLater()
 
     def _navigate_to_page_name(self, page_name: str) -> None:
         for page in self.db.list_pages():
@@ -549,6 +683,8 @@ class MainWindow(QMainWindow):
         set_icon_color(icon_color)
         for glyph in self.findChildren(IconGlyph):
             glyph.update()
+        for widget in self.findChildren(Icon):
+            widget.update()
         for button in self.findChildren(QPushButton):
             icon_name = button.property("homepanelIconName")
             if icon_name:
@@ -603,6 +739,7 @@ class MainWindow(QMainWindow):
             _backlight_set_state(False, self._saved_backlight)
             self._saved_backlight.clear()
         self._reset_standby_timer()
+        self.woke.emit()
 
     def _show_legacy_screensaver(self) -> None:
         self._legacy_active = True
@@ -615,6 +752,7 @@ class MainWindow(QMainWindow):
         if self._legacy_active:
             self._legacy_active = False
             self._legacy_overlay.hide()
+            self.woke.emit()
         self._reset_standby_timer()
 
     def mouseMoveEvent(self, event) -> None:
@@ -695,6 +833,8 @@ class MainWindow(QMainWindow):
             self._overlay.resize(self.size())
         if hasattr(self, "_legacy_overlay"):
             self._legacy_overlay.resize(self.size())
+        if hasattr(self, "shell"):
+            self.shell.resize(self)
         super().resizeEvent(event)
 
     def closeEvent(self, event) -> None:

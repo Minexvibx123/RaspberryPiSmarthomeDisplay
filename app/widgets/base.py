@@ -272,18 +272,18 @@ class BaseWidget(QWidget):
             # blend the accent color into the background so "on"/active state is
             # unmistakable at a glance, not just via a small icon color change
             bg = QColor(
-                int(bg.red() * 0.55 + accent.red() * 0.45),
-                int(bg.green() * 0.55 + accent.green() * 0.45),
-                int(bg.blue() * 0.55 + accent.blue() * 0.45),
+                int(bg.red() * 0.76 + accent.red() * 0.24),
+                int(bg.green() * 0.76 + accent.green() * 0.24),
+                int(bg.blue() * 0.76 + accent.blue() * 0.24),
             )
         bg.setAlphaF(opacity)
 
         if self.selected:
             border = f"2px solid {accent.name()}"
         elif self._active:
-            border = f"2px solid {accent.name()}"
+            border = f"1px solid {design.rgba(accent, 0.55)}"
         else:
-            border = f"1px solid {design.rgba(self.get_prop('text_color'), 0.14)}"
+            border = f"1px solid {design.rgba(self.get_prop('text_color'), 0.06)}"
             
         gradient_enabled = self.get_prop("bg_gradient_enabled", False)
         if not gradient_enabled:
@@ -309,10 +309,10 @@ class BaseWidget(QWidget):
 
         if self.get_prop("shadow", True) and not self.selected:
             effect = QGraphicsDropShadowEffect(self)
-            effect.setBlurRadius(28 if self._active else 24)
-            effect.setOffset(0, 4)
+            effect.setBlurRadius(20 if self._active else 16)
+            effect.setOffset(0, 2)
             soft = design._ACTIVE.get("mode") == "light"
-            effect.setColor(QColor(*accent.getRgb()[:3], 90) if self._active else QColor(0, 0, 0, 55 if soft else 150))
+            effect.setColor(QColor(*accent.getRgb()[:3], 60) if self._active else QColor(0, 0, 0, 40 if soft else 90))
             self.setGraphicsEffect(effect)
         else:
             self.setGraphicsEffect(None)

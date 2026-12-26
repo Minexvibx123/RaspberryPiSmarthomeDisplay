@@ -110,7 +110,9 @@ class EntityBoard(AppPage):
         super().__init__(spec.title, parent)
         self.ctx, self.spec = ctx, spec
         self._shown: set[str] = set()
-        self.scroll = QScrollArea()
+        from app.ui.shell import enable_touch_scroll
+
+        self.scroll = enable_touch_scroll(QScrollArea())
         self.scroll.setWidgetResizable(True)
         self.container = QWidget()
         self.grid = QGridLayout(self.container)
@@ -135,6 +137,7 @@ class EntityBoard(AppPage):
         while self.grid.count():
             item = self.grid.takeAt(0)
             if item.widget():
+                item.widget().hide()
                 item.widget().deleteLater()
         entities = sorted((e for e in self.ctx.entities() if self.spec.select(e)), key=self.spec.sort)
         entities = entities[: self.spec.limit]
