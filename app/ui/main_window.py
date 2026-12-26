@@ -12,7 +12,7 @@ import logging
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QFileSystemWatcher, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QFileSystemWatcher, QLocale, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QCursor, QMouseEvent, QPixmap, QTouchEvent
 from PySide6.QtWidgets import (
     QApplication, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton,
@@ -24,15 +24,20 @@ from app.core.settings import AppSettings
 from app.core.state_manager import StateManager
 from app.core.service_registry import ServiceRegistry
 from app.core.workflows import WorkflowEngine
+from app.core.alarms import AlarmService
+from app.core.registry import HomeRegistry
 from app.core.dates import long_date
 from app.core.notifications import HomeAssistantNotifications, NotificationCenter
 from app.apps.catalog import AppCatalog
+from app.apps.household import RingScreen
 from app.apps.kit import AppPage
+from app.apps.music import MiniPlayer
 from app.plugins.manager import PluginManager
 from app.ui.dashboard import DashboardCanvas
 from app.ui.app_launcher import AppLauncher
 from app.ui.app_store import AppStore
 from app.ui.editor import EditorScreen
+from app.ui.keyboard import KeyboardController
 from app.ui.navigation import NavigationBar
 from app.ui.settings_screen import SettingsScreen
 from app.ui.setup_wizard import SetupWizard
@@ -323,6 +328,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("HomePanel")
         self.db = Database()
         self.settings = AppSettings(self.db)
+        if self.settings.language == "de":  # calendar and dates; the Pi itself runs in English
+            QLocale.setDefault(QLocale(QLocale.Language.German, QLocale.Country.Germany))
         set_icon_pack(self.db.get_setting("icon_pack", "mdi6"))
         self.theme_manager = ThemeManager(self.db)
         self.theme_manager.apply(self.app, self.theme_manager.active())
@@ -414,6 +421,11 @@ class MainWindow(QMainWindow):
 
     def _start_runtime(self) -> None:
         self.state_manager = StateManager(self.settings)
+        self.state_manager.home_registry = HomeRegistry(self.state_manager, self)
+        self.alarms = AlarmService(self.db, self.state_manager, self)
+        self.alarms.ringing.connect(self._ring)
+        self.state_manager.alarms = self.alarms
+        self._ring_screen = None
         self.state_manager.start()
 
         self.services = ServiceRegistry()
@@ -491,6 +503,7 @@ class MainWindow(QMainWindow):
         self.gesture_bar.drawer.connect(self._show_apps)
         self._frame_layout.insertWidget(0, self.status_bar)
         self._frame_layout.addWidget(self.gesture_bar)
+        self.keyboard = KeyboardController(self._frame_layout, 2, self)
         self.shell = Shell(self, self.notification_center)
         self.shell.connect_status_bar(self.status_bar)
         shade = self.shell.shade
@@ -510,6 +523,9 @@ class MainWindow(QMainWindow):
         shade.add_tile("apps", "apps", "Alle Apps", leaving(self._show_apps))
         shade.add_tile("sleep", "night", "Display aus", leaving(self._sleep_now))
         shade.refresh_tiles = self._refresh_tiles
+        self.mini_player = MiniPlayer(self.state_manager, lambda: self.settings.ha_url)
+        self.mini_player.opened.connect(leaving(lambda: self._open_app("media_center")))
+        shade.set_media(self.mini_player)
 
     def _refresh_tiles(self) -> None:
         tiles = self.shell.shade.tiles
@@ -521,6 +537,35 @@ class MainWindow(QMainWindow):
         tiles["dnd"].set_state(quiet, "An" if quiet else "Aus")
         lights = sum(1 for e in self.state_manager.entities.values() if e.domain == "light" and e.state == "on")
         tiles["lights"].set_state(lights > 0, f"{lights} an" if lights else "Alle aus")
+
+    # ------------------------------------------------------------------ #
+    # alarm clock
+    # ------------------------------------------------------------------ #
+    def _ring(self, alarm: dict) -> None:
+        self._close_ring()
+        if self._standby_state != "NORMAL":
+            self.wake_from_standby()
+        elif self._legacy_active:
+            self._wake_legacy()
+        self.keyboard.close()
+        screen = self._ring_screen = RingScreen(alarm, self)
+        screen.stopped.connect(lambda a: self._end_ring(self.alarms.stop, a))
+        screen.snoozed.connect(lambda a: self._end_ring(self.alarms.snooze, a))
+        # nobody at home: do not play music for hours
+        QTimer.singleShot(10 * 60_000, screen, lambda: self._end_ring(self.alarms.stop, alarm))
+        screen.show()
+        screen.raise_()
+
+    def _end_ring(self, action, alarm: dict) -> None:
+        action(alarm)
+        self._close_ring()
+        self._reset_standby_timer()
+
+    def _close_ring(self) -> None:
+        if self._ring_screen is not None:
+            self._ring_screen.hide()
+            self._ring_screen.deleteLater()
+            self._ring_screen = None
 
     def _toggle_dark(self) -> None:
         current = self.theme_manager.active()
@@ -628,6 +673,7 @@ class MainWindow(QMainWindow):
             self._refresh_theme()
             self._applied_theme_json = theme_json
         self._reset_standby_timer()
+        self.alarms.changed.emit()
         page_ids = [p.id for p in self.db.list_pages()]
         current = self.dashboard_view.canvas.current_page_id
         if current not in page_ids:
@@ -711,6 +757,9 @@ class MainWindow(QMainWindow):
 
     def _enter_dimmed(self) -> None:
         if not self.settings.standby_enabled:
+            return
+        if getattr(self, "_ring_screen", None) is not None:
+            self._reset_standby_timer()
             return
         self._standby_state = "DIMMED"
         self._overlay.set_darkness(self.settings.standby_dim_opacity)
@@ -835,6 +884,8 @@ class MainWindow(QMainWindow):
             self._legacy_overlay.resize(self.size())
         if hasattr(self, "shell"):
             self.shell.resize(self)
+        if getattr(self, "_ring_screen", None) is not None:
+            self._ring_screen.setGeometry(self.rect())
         super().resizeEvent(event)
 
     def closeEvent(self, event) -> None:

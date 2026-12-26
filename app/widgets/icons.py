@@ -100,6 +100,8 @@ ICON_NAMES: list[str] = [
     "wifi", "cpu", "calendar", "shield", "vacuum", "fan", "lock", "person",
     "coin", "quote", "smile", "currency",
     "back", "bell", "message", "edit", "palette", "apps", "archive", "globe",
+    "up", "down", "stop", "minus", "plus", "close", "check", "play", "pause", "next", "previous",
+    "shuffle", "volume", "mute", "note", "link", "refresh", "television", "keyboard",
 ]
 
 
@@ -409,6 +411,69 @@ def paint_icon(painter: QPainter, name: str, rect: QRectF, color: QColor) -> Non
         painter.drawRoundedRect(QRectF(cx - r * 0.85, cy - r * 0.75, r * 1.7, r * 0.45), r * 0.1, r * 0.1)
         painter.drawRoundedRect(QRectF(cx - r * 0.7, cy - r * 0.3, r * 1.4, r * 1.05), r * 0.1, r * 0.1)
         painter.drawLine(QPointF(cx - r * 0.25, cy + r * 0.05), QPointF(cx + r * 0.25, cy + r * 0.05))
+    elif name in ("up", "down"):
+        s = -1 if name == "up" else 1
+        painter.drawPolyline([QPointF(cx - r * 0.65, cy - s * r * 0.32), QPointF(cx, cy + s * r * 0.35), QPointF(cx + r * 0.65, cy - s * r * 0.32)])
+    elif name in ("minus", "plus"):
+        painter.drawLine(QPointF(cx - r * 0.7, cy), QPointF(cx + r * 0.7, cy))
+        if name == "plus":
+            painter.drawLine(QPointF(cx, cy - r * 0.7), QPointF(cx, cy + r * 0.7))
+    elif name == "close":
+        painter.drawLine(QPointF(cx - r * 0.55, cy - r * 0.55), QPointF(cx + r * 0.55, cy + r * 0.55))
+        painter.drawLine(QPointF(cx + r * 0.55, cy - r * 0.55), QPointF(cx - r * 0.55, cy + r * 0.55))
+    elif name == "check":
+        painter.drawPolyline([QPointF(cx - r * 0.7, cy + r * 0.05), QPointF(cx - r * 0.2, cy + r * 0.55), QPointF(cx + r * 0.7, cy - r * 0.5)])
+    elif name in ("play", "stop", "pause", "next", "previous"):
+        painter.setBrush(color)
+        painter.setPen(_pen(color, side * 0.05))
+        if name == "play":
+            painter.drawPolygon([QPointF(cx - r * 0.45, cy - r * 0.72), QPointF(cx + r * 0.75, cy), QPointF(cx - r * 0.45, cy + r * 0.72)])
+        elif name == "stop":
+            painter.drawRoundedRect(QRectF(cx - r * 0.5, cy - r * 0.5, r, r), r * 0.1, r * 0.1)
+        elif name == "pause":
+            for x in (-0.58, 0.2):
+                painter.drawRoundedRect(QRectF(cx + r * x, cy - r * 0.68, r * 0.38, r * 1.36), r * 0.08, r * 0.08)
+        else:
+            s = 1 if name == "next" else -1
+            painter.drawPolygon([QPointF(cx - s * r * 0.65, cy - r * 0.62), QPointF(cx + s * r * 0.35, cy), QPointF(cx - s * r * 0.65, cy + r * 0.62)])
+            painter.drawRect(QRectF(cx + s * r * 0.55 - r * 0.07, cy - r * 0.6, r * 0.14, r * 1.2))
+    elif name == "shuffle":
+        for s in (1, -1):
+            path = QPainterPath(QPointF(cx - r * 0.85, cy - s * r * 0.45))
+            path.cubicTo(cx, cy - s * r * 0.45, cx, cy + s * r * 0.45, cx + r * 0.8, cy + s * r * 0.45)
+            painter.drawPath(path)
+            painter.drawPolyline([QPointF(cx + r * 0.5, cy + s * r * 0.45 - r * 0.28), QPointF(cx + r * 0.82, cy + s * r * 0.45),
+                                  QPointF(cx + r * 0.5, cy + s * r * 0.45 + r * 0.28)])
+    elif name in ("volume", "mute"):
+        painter.setBrush(color)
+        painter.drawPolygon([QPointF(cx - r * 0.85, cy - r * 0.25), QPointF(cx - r * 0.5, cy - r * 0.25), QPointF(cx - r * 0.05, cy - r * 0.65),
+                             QPointF(cx - r * 0.05, cy + r * 0.65), QPointF(cx - r * 0.5, cy + r * 0.25), QPointF(cx - r * 0.85, cy + r * 0.25)])
+        painter.setBrush(Qt.NoBrush)
+        if name == "volume":
+            painter.drawArc(QRectF(cx - r * 0.2, cy - r * 0.35, r * 0.7, r * 0.7), -55 * 16, 110 * 16)
+            painter.drawArc(QRectF(cx - r * 0.35, cy - r * 0.65, r * 1.3, r * 1.3), -50 * 16, 100 * 16)
+        else:
+            painter.drawLine(QPointF(cx + r * 0.32, cy - r * 0.28), QPointF(cx + r * 0.85, cy + r * 0.28))
+            painter.drawLine(QPointF(cx + r * 0.85, cy - r * 0.28), QPointF(cx + r * 0.32, cy + r * 0.28))
+    elif name == "note":
+        painter.drawPolyline([QPointF(cx - r * 0.3, cy + r * 0.55), QPointF(cx - r * 0.3, cy - r * 0.6), QPointF(cx + r * 0.65, cy - r * 0.8), QPointF(cx + r * 0.65, cy + r * 0.35)])
+        painter.setBrush(color)
+        painter.drawEllipse(QPointF(cx - r * 0.53, cy + r * 0.57), r * 0.22, r * 0.18)
+        painter.drawEllipse(QPointF(cx + r * 0.42, cy + r * 0.37), r * 0.22, r * 0.18)
+    elif name == "link":
+        painter.drawRoundedRect(QRectF(cx - r * 0.9, cy - r * 0.32, r * 1.0, r * 0.64), r * 0.32, r * 0.32)
+        painter.drawRoundedRect(QRectF(cx - r * 0.1, cy - r * 0.32, r * 1.0, r * 0.64), r * 0.32, r * 0.32)
+    elif name == "refresh":
+        painter.drawArc(QRectF(cx - r * 0.68, cy - r * 0.68, r * 1.36, r * 1.36), 50 * 16, 290 * 16)
+        painter.drawPolyline([QPointF(cx + r * 0.1, cy - r * 0.55), QPointF(cx + r * 0.5, cy - r * 0.5), QPointF(cx + r * 0.52, cy - r * 0.9)])
+    elif name == "television":
+        painter.drawRoundedRect(QRectF(cx - r * 0.9, cy - r * 0.65, r * 1.8, r * 1.1), r * 0.12, r * 0.12)
+        painter.drawLine(QPointF(cx - r * 0.4, cy + r * 0.75), QPointF(cx + r * 0.4, cy + r * 0.75))
+    elif name == "keyboard":
+        painter.drawRoundedRect(QRectF(cx - r * 0.92, cy - r * 0.6, r * 1.84, r * 1.2), r * 0.16, r * 0.16)
+        for dx in (-0.5, 0.0, 0.5):
+            painter.drawPoint(QPointF(cx + r * dx, cy - r * 0.18))
+        painter.drawLine(QPointF(cx - r * 0.4, cy + r * 0.22), QPointF(cx + r * 0.4, cy + r * 0.22))
     else:
         # generic fallback: rounded square
         painter.drawRoundedRect(QRectF(cx - r * 0.7, cy - r * 0.7, r * 1.4, r * 1.4), r * 0.25, r * 0.25)

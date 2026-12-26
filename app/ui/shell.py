@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import (
-    QEasingCurve, QPoint, QPropertyAnimation, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal,
+    QEasingCurve, QEvent, QObject, QPoint, QPropertyAnimation, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal,
 )
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath
 from PySide6.QtWidgets import (
@@ -32,6 +32,42 @@ GESTURE_HEIGHT = 26
 FIXED_WHITE = "#FEFEFE"
 
 
+class _ScrollHelper(QObject):
+    """Corrects two habits of QScroller: it takes over touches that start on a
+    slider, and it swallows the next touch while a flick runs on at the end."""
+
+    def __init__(self, area: QScrollArea):
+        super().__init__(area.viewport())
+        self.area = area
+        self._rest = QTimer(self)
+        self._rest.setSingleShot(True)
+        self._rest.timeout.connect(self._stop)
+        area.viewport().installEventFilter(self)
+        for bar in (area.verticalScrollBar(), area.horizontalScrollBar()):
+            bar.valueChanged.connect(self._check)
+        QScroller.scroller(area.viewport()).stateChanged.connect(self._check)
+
+    def _check(self, _change=None) -> None:
+        if QScroller.scroller(self.area.viewport()).state() != QScroller.State.Scrolling:
+            return
+        bars = [b for b in (self.area.verticalScrollBar(), self.area.horizontalScrollBar()) if b.maximum() > b.minimum()]
+        if all(b.value() in (b.minimum(), b.maximum()) for b in bars):
+            self._rest.start(0)
+
+    def _stop(self) -> None:
+        scroller = QScroller.scroller(self.area.viewport())
+        if scroller.state() == QScroller.State.Scrolling:
+            scroller.stop()
+
+    def eventFilter(self, viewport, event) -> bool:
+        if event.type() == QEvent.Type.ScrollPrepare:
+            child = viewport.childAt(event.startPos().toPoint())
+            if child is not None and (child.property("ownsDrag") or isinstance(child, QSlider)):
+                event.ignore()
+                return True
+        return False
+
+
 def enable_touch_scroll(area: QScrollArea) -> QScrollArea:
     """Kinetic scrolling with the finger, like on a phone."""
     viewport = area.viewport()
@@ -43,8 +79,10 @@ def enable_touch_scroll(area: QScrollArea) -> QScrollArea:
     properties.setScrollMetric(metric.DecelerationFactor, 0.35)
     off = QScrollerProperties.OvershootPolicy.OvershootAlwaysOff
     properties.setScrollMetric(metric.HorizontalOvershootPolicy, off)
+    properties.setScrollMetric(metric.VerticalOvershootPolicy, off)
     scroller.setScrollerProperties(properties)
     area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    _ScrollHelper(area)
     return area
 
 
@@ -558,6 +596,8 @@ class Shade(QWidget):
         self.clear_button.clicked.connect(lambda _checked=False: center.dismiss_all())
         head.addWidget(heading, 1)
         head.addWidget(self.clear_button)
+        self.media: QWidget | None = None
+        self.right = right
         right.addLayout(head)
         self.scroll = enable_touch_scroll(QScrollArea())
         self.scroll.setWidgetResizable(True)
@@ -588,6 +628,11 @@ class Shade(QWidget):
         self.tiles[key] = tile
         self.grid.addWidget(tile, index // 2, index % 2)
 
+    def set_media(self, widget) -> None:
+        """Mini player above the notifications; it needs a sync() method."""
+        self.media = widget
+        self.right.insertWidget(0, widget)
+
     # -- content --------------------------------------------------------- #
     def _refresh_if_visible(self) -> None:
         if self.isVisible():
@@ -598,6 +643,8 @@ class Shade(QWidget):
         self.clock.setText(now.strftime("%H:%M"))
         self.date.setText(long_date(now))
         self.refresh_tiles()
+        if self.media is not None:
+            self.media.sync()
         if self.backlight.available:
             self.brightness.blockSignals(True)
             self.brightness.setValue(self.backlight.percent())

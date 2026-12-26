@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bedientest der Oberflaeche mit Touch-Ereignissen (offscreen, ohne Display).
 
-    .venv/bin/python scripts/test-ui.py [shell,apps,nachrichten,verwaltung]
+    .venv/bin/python scripts/test-ui.py [shell,apps,nachrichten,verwaltung,neu]
 
 Nur in einer Entwicklungskopie starten: der Test schaltet Design und Modus um.
 Dienstaufrufe an Home Assistant werden abgefangen, im Haus schaltet nichts.
@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-GROUPS = (sys.argv[1] if len(sys.argv) > 1 else "shell,apps,nachrichten,verwaltung").split(",")
+GROUPS = (sys.argv[1] if len(sys.argv) > 1 else "shell,apps,nachrichten,verwaltung,neu").split(",")
 sys.argv = [sys.argv[0], "--windowed"]
 
 from PySide6.QtCore import QEventLoop, QPoint, QTimer  # noqa: E402
@@ -150,8 +150,8 @@ def test_apps(window, finger) -> None:
     if bar.maximum() > 0:
         finger.drag(QPoint(640, 600), QPoint(640, 300))
         check("Apps scrollen ohne zu oeffnen", bar.value() > 0 and window.stack.currentWidget() is launcher, bar.value())
-        bar.setValue(0)
-        wait(300)
+        finger.drag(QPoint(640, 300), QPoint(640, 650))
+        wait(900)
     tile = launcher.scroll.widget().findChildren(QPushButton)[0]
     finger.tap(tile)
     wait(300)
@@ -263,6 +263,234 @@ def test_admin(window, finger) -> None:
     check("Home verwirft Editor nicht", window.stack.currentWidget() is window.editor_screen)
 
 
+def test_new(window, finger) -> None:
+    """Neue Apps: Tastatur, Raeume, Musik, Klima, Energie, Wecker, Spiele."""
+    from datetime import timedelta
+
+    from app.apps import arcade, energy, household
+    from app.apps.rooms import DeviceCard
+    from app.core import alarms
+    from app.core.homeassistant import Entity
+
+    calls: list[dict] = []
+    manager = window.state_manager
+    manager.run_service_actions = lambda actions, on_finished=None: calls.extend(actions)
+    states = {e.entity_id: e for e in manager.entities.values()}
+
+    def open_app(app_id: str):
+        window._open_app(app_id)
+        wait(700)
+        view = window._app_window.layout().itemAt(1).widget()
+        window.grab().save(f"/tmp/ui-neu/neu-{app_id}.png")
+        return view
+
+    def key(char: str):
+        board = window.keyboard.main
+        return next(k for k, _r, _c in board._keys if k.property("char") == char)
+
+    # Rechenregeln ohne Oberflaeche
+    check("2048 verbindet nur einmal", arcade.slide([2, 2, 2, 2]) == ([4, 4, 0, 0], 8) and arcade.slide([4, 0, 2, 2]) == ([4, 4, 0, 0], 4))
+    check("2048 Richtungen", arcade.shift([[2, 0], [2, 0]], "down")[0] == [[0, 0], [4, 0]] and arcade.shift([[2, 0], [0, 0]], "right")[0] == [[0, 2], [0, 0]])
+    grid = [[""] * 7 for _ in range(6)]
+    for column in (0, 1, 2):
+        arcade.drop(grid, column, "A")
+    check("Computer blockt Dreier", arcade.best_column(grid) == 3, arcade.best_column(grid))
+    arcade.drop(grid, 3, "A")
+    check("Vier erkannt", len(arcade.four(grid)) == 4)
+    flow = energy.balance(3000, 0, 500, 1000)
+    check("Akku laedt aus Bilanz", flow["battery"] == 1500, flow)
+    check("Messrauschen wird ignoriert", energy.balance(441, 154, 0, 595)["battery"] == 0)
+    now = datetime(2026, 12, 28, 6, 59, 59)  # Montag
+    alarm = {"id": "x", "time": "07:00", "days": [0], "enabled": True}
+    check("Wecker faellig", alarms.due(alarm, now, now + timedelta(seconds=1)) and not alarms.due(alarm, now - timedelta(seconds=5), now))
+    check("Wecker naechste Woche", alarms.next_ring(alarm, now + timedelta(seconds=2)).day == 4)
+    check("Wecker falscher Tag", not alarms.due({**alarm, "days": [1]}, now, now + timedelta(seconds=1)))
+    check("Wecker aus", alarms.next_ring({**alarm, "enabled": False}, now) is None)
+    found = household.findings([
+        Entity("binary_sensor.rauch", "on", {"device_class": "smoke"}), Entity("binary_sensor.tuer", "on", {"device_class": "door"}),
+        Entity("sensor.b", "9", {"device_class": "battery", "unit_of_measurement": "%"}), Entity("light.weg", "unavailable", {}),
+        Entity("update.u", "on", {})])
+    check("Haus-Check sortiert", [len(v) for v in found.values()] == [1, 1, 1, 1, 1], found)
+
+    # Listen mit Bildschirmtastatur
+    window.keyboard.enabled = True
+    page = open_app("lists")
+    page.local["Probe"] = []
+    page.show_list("Probe")
+    wait(300)
+    finger.tap(page.entry)
+    board = window.keyboard.main
+    check("Tastatur erscheint", board.isVisible())
+    window.grab().save("/tmp/ui-neu/neu-tastatur.png")
+    check("Feld bleibt sichtbar", page.entry.mapTo(window, QPoint(0, page.entry.height())).y() < board.mapTo(window, QPoint(0, 0)).y())
+    finger.tap(board.shift_key)
+    finger.tap(key("M"))
+    for char in "ilch":
+        finger.tap(key(char))
+    check("Tippen schreibt", page.entry.text() == "Milch", page.entry.text())
+    enter = next(b for b in board.findChildren(QPushButton) if b.text() == "Enter")
+    finger.tap(enter)
+    check("Eintrag gespeichert", page.local["Probe"] == [["Milch", False]], page.local.get("Probe"))
+    row = page.list.itemAt(0).widget()
+    finger.tap(QPoint(300, row.mapTo(window, row.rect().center()).y()))
+    check("Eintrag abhaken", page.local["Probe"] == [["Milch", True]], page.local.get("Probe"))
+    page._clear_done()
+    check("Erledigte loeschen", page.local["Probe"] == [])
+    del page.local["Probe"]
+    page.ctx.save("lists", page.local)
+    if any(i.startswith("todo.") for i in states):
+        page.show_list(next(i for i in states if i.startswith("todo.")))
+        page.entry.setText("Brot")
+        page._add()
+        check("geteilte Liste", calls[-1]["service"] == "add_item" and calls[-1]["data"] == {"item": "Brot"}, calls[-1:])
+    finger.tap(page.entry)
+    window._go_home()
+    wait(500)
+    check("Tastatur schliesst beim Verlassen", not board.isVisible())
+    window.keyboard.enabled = False
+
+    # Raeume
+    page = open_app("rooms")
+    check("Raeume geladen", len(page.rooms) >= 3, list(page.rooms))
+    covers = next((name for name, ids in page.rooms.items() if any(i.startswith("cover.") for i in ids)), None)
+    if covers:
+        finger.tap(page.rows[covers])
+        check("Raum gewechselt", page.current == covers)
+        item = next(c for c in page.findChildren(DeviceCard) if c.domain == "cover" and c.isVisible())
+        page.scroll.ensureWidgetVisible(item)
+        wait(200)
+        calls.clear()
+        middle = item.slider.mapTo(window, item.slider.rect().center())
+        finger.drag(middle + QPoint(80, 0), middle)
+        check("Rollladen auf Hoehe", calls and calls[-1]["service"] == "set_cover_position" and 44 <= calls[-1]["data"]["position"] <= 56, calls)
+        calls.clear()
+        finger.drag(middle, middle - QPoint(0, 90))
+        check("Scrollen stellt nichts um", not calls, calls)
+        window.grab().save("/tmp/ui-neu/neu-raum.png")
+    for app_id in ("board_lights", "board_covers", "board_switches"):
+        page = open_app(app_id)
+        check(f"Karten {app_id}", bool(page.cards))
+
+    # Klima
+    page = open_app("board_climate")
+    calls.clear()
+    finger.tap(page.plus)
+    check("Waermer", calls and calls[-1]["service"] == "set_temperature", calls)
+    before = page.dial.target
+    calls.clear()
+    point = page.dial._point(page.dial.target, page.dial._circle()[1])
+    start = page.dial.mapTo(window, point.toPoint())
+    goal = page.dial.mapTo(window, page.dial._point(page.dial.minimum + (page.dial.maximum - page.dial.minimum) / 2, page.dial._circle()[1]).toPoint())
+    finger.drag(start, goal)
+    middle = (page.dial.minimum + page.dial.maximum) / 2
+    check("Drehrad", calls and abs(calls[-1]["data"]["temperature"] - middle) <= 1, (before, calls))
+    air = next((e for e in states.values() if e.domain == "climate" and e.attributes.get("fan_modes")), None)
+    if air:
+        page.show_device(air.entity_id)
+        wait(400)
+        window.grab().save("/tmp/ui-neu/neu-klimaanlage.png")
+        check("Geblaesestufen", page.fan_grid.count() == len(air.attributes["fan_modes"]))
+
+    # Musik
+    page = open_app("media_center")
+    wait(900)
+    window.grab().save("/tmp/ui-neu/neu-media_center.png")
+    calls.clear()
+    finger.tap(page.play)
+    check("Wiedergabe", calls and calls[-1]["service"] == "media_play_pause", calls)
+    buttons = [b for b in page.favourites.widget().findChildren(QPushButton)]
+    finger.tap(buttons[0])
+    check("Favorit", calls[-1]["service"] == "select_source", calls[-1:])
+    page._show_tab(1)
+    wait(300)
+    window.grab().save("/tmp/ui-neu/neu-lautsprecher.png")
+    other = next(i for i in page.speakers if i != page.current)
+    finger.tap(page.speakers[other].link)
+    check("Lautsprecher verbinden", calls[-1]["service"] in ("join", "unjoin"), calls[-1:])
+    window.shell.open_shade()
+    wait(600)
+    window.grab().save("/tmp/ui-neu/neu-leiste.png")
+    check("Mini-Player", window.mini_player.isVisible())
+    window._go_home()
+    wait(400)
+    window.shell.open_shade()
+    wait(500)
+    finger.tap(window.mini_player.title)
+    wait(500)
+    check("Mini-Player oeffnet Musik", window.stack.currentWidget() is getattr(window, "_app_window", None))
+
+    # Energie, Haus-Check, Wetter
+    page = open_app("energy_app")
+    check("Energiesensoren erkannt", all(page.roles.values()), page.roles)
+    page._show(1)
+    wait(1500)
+    window.grab().save("/tmp/ui-neu/neu-energie-statistik.png")
+    open_app("house_check")
+    page = open_app("weather")
+    wait(2500)
+    window.grab().save("/tmp/ui-neu/neu-weather.png")
+    check("Wetterdaten", bool(page.now.data), page.now.place)
+
+    # Wecker und Timer
+    service = window.alarms
+    backup = (service.alarms(), service.timers())
+    page = open_app("alarm_clock")
+    speaker = next((e.entity_id for e in states.values() if e.domain == "media_player" and e.attributes.get("source_list")), "")
+    page.edit({"time": "07:00", "days": [0, 1, 2, 3, 4], "volume": 15, "player": speaker})
+    wait(400)
+    window.grab().save("/tmp/ui-neu/neu-wecker-stellen.png")
+    finger.tap(next(b for b in page.editor.findChildren(QPushButton) if b.text() == "Speichern"))
+    check("Wecker gespeichert", len(service.alarms()) == len(backup[0]) + 1)
+    window.grab().save("/tmp/ui-neu/neu-wecker.png")
+    page._show(1)
+    finger.tap(next(b for b in page.findChildren(QPushButton) if b.text() == "5 min"))
+    check("Timer laeuft", len(service.timers()) == len(backup[1]) + 1)
+    window.grab().save("/tmp/ui-neu/neu-timer.png")
+    service.rings = True
+    window._enter_off()
+    calls.clear()
+    service._ring({"kind": "alarm", "label": "Schule", "time": "07:00", "player": "media_player.x", "source": "Radio", "volume": 95})
+    wait(300)
+    window.grab().save("/tmp/ui-neu/neu-klingelt.png")
+    check("Wecker weckt Display", not window.is_standby() and window._ring_screen is not None)
+    check("Lautstaerke begrenzt", calls[0]["data"] == {"volume_level": 0.6} and calls[1]["service"] == "select_source", calls)
+    finger.tap(next(b for b in window._ring_screen.findChildren(QPushButton) if b.text().startswith("Schlummern")))
+    check("Schlummern pausiert", calls[-1]["service"] == "media_pause" and window._ring_screen is None and len(service._snoozed) == 1)
+    service.check(datetime.now() + timedelta(minutes=10))
+    check("klingelt nach dem Schlummern", window._ring_screen is not None)
+    finger.tap(next(b for b in window._ring_screen.findChildren(QPushButton) if b.text() == "Stopp"))
+    check("Stopp", window._ring_screen is None)
+    service._snoozed.clear()
+    service.rings = False
+    service.db.set_setting("alarms", backup[0])
+    service.db.set_setting("timers", backup[1])
+
+    # Spiele
+    page = open_app("game_2048")
+    page.field.board, page.score = [[2, 2, 0, 0]] + [[0] * 4 for _ in range(3)], 0
+    centre = page.field.mapTo(window, page.field.rect().center())
+    finger.drag(centre + QPoint(100, 0), centre - QPoint(100, 0))
+    check("2048 wischen", page.field.board[0][0] == 4 and page.score == 4, page.field.board)
+    window.grab().save("/tmp/ui-neu/neu-game_2048.png")
+    page = open_app("connect_four")
+    finger.tap(page.board)
+    wait(900)
+    stones = [cell for line in page.board.grid for cell in line if cell]
+    check("Computer antwortet", sorted(stones) == ["A", "B"] and page.turn == "A", stones)
+    window.grab().save("/tmp/ui-neu/neu-connect_four.png")
+
+    # helles Design
+    window._toggle_dark()
+    wait(500)
+    for app_id in ("rooms", "board_climate", "media_center", "energy_app", "alarm_clock"):
+        window._open_app(app_id)
+        wait(900)
+        window.grab().save(f"/tmp/ui-neu/hell-{app_id}.png")
+    window._toggle_dark()
+    wait(400)
+    window._go_home()
+
+
 def main() -> int:
     app = QApplication(sys.argv)
     errors: list[str] = []
@@ -277,7 +505,7 @@ def main() -> int:
     window.show()
     wait(3000)
     finger = Finger(window)
-    for name, test in (("shell", test_shell), ("apps", test_apps), ("nachrichten", test_messages), ("verwaltung", test_admin)):
+    for name, test in (("shell", test_shell), ("apps", test_apps), ("nachrichten", test_messages), ("verwaltung", test_admin), ("neu", test_new)):
         if name in GROUPS:
             try:
                 test(window, finger)

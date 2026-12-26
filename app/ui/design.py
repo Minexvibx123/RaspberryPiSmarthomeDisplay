@@ -352,6 +352,20 @@ def build_stylesheet(theme: dict) -> str:
     #connectionBadgeOk {{ color: {badge_ok}; font-weight: 700; }}
     #connectionBadgeBad {{ color: {badge_bad}; font-weight: 700; }}
     #navBar {{ background-color: {bg}; }}
+    #keyboard {{ background-color: {shade}; border-top-left-radius: 24px; border-top-right-radius: 24px; }}
+    QPushButton#keyCap, QPushButton#keySpecial, QPushButton#keyEnter {{ min-height: 48px; padding: 0; border-radius: 12px; font-size: 20px; font-weight: 500; }}
+    QPushButton#keySpecial {{ background-color: {tonal}; color: {on_tonal}; font-size: 17px; }}
+    QPushButton#keyEnter, QPushButton#keySpecial[active="true"] {{ background-color: {primary}; color: {on_primary}; font-size: 17px; }}
+    QPushButton#keyCap:pressed, QPushButton#keySpecial:pressed, QPushButton#keyEnter:pressed {{ background-color: {mix(primary, text, 0.25)}; color: {readable(on_primary, mix(primary, text, 0.25))}; }}
+    QPushButton#choice {{ min-height: 40px; padding: 4px 6px; border-radius: 22px; font-size: 14px; }}
+    QPushButton#favourite {{ min-height: 54px; padding: 2px 14px; border-radius: 18px; text-align: left; font-size: 15px; }}
+    QPushButton#listItem {{ min-height: 56px; padding: 0; border-radius: 18px; background-color: {surface}; }}
+    QPushButton#listItem:pressed {{ background-color: {tonal}; }}
+    #bigDigits {{ font-size: 60px; font-weight: 700; }}
+    #alarmTime {{ font-size: 38px; font-weight: 700; }}
+    QFrame#appCard QLabel#alarmTimeOff {{ font-size: 38px; font-weight: 400; color: {readable(muted_text, surface)}; }}
+    #ringClock {{ font-size: 150px; font-weight: 300; }}
+    #ringLabel {{ font-size: 32px; font-weight: 700; }}
     """
 
 

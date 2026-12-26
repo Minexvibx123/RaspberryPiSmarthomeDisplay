@@ -4,7 +4,7 @@ from __future__ import annotations
 import random
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QWidget
 
 from app.apps.kit import AppContext, AppPage, big_button
 
@@ -82,7 +82,7 @@ def tictactoe(ctx: AppContext) -> QWidget:
 
     for index in range(9):
         button = QPushButton("")
-        button.setMinimumSize(110, 110)
+        button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         button.setStyleSheet("font-size: 52px; font-weight: 800;")
         button.clicked.connect(lambda _c=False, i=index: play(i))
         buttons.append(button)
@@ -143,7 +143,7 @@ def memory(ctx: AppContext) -> QWidget:
 
     for index in range(16):
         button = QPushButton("?")
-        button.setMinimumSize(100, 100)
+        button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         button.setStyleSheet("font-size: 40px;")
         button.clicked.connect(lambda _c=False, i=index: flip(i))
         buttons.append(button)

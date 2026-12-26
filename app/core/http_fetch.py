@@ -28,7 +28,7 @@ class _FetchThread(QThread):
     finished_ok = Signal(object)
     finished_error = Signal(str)
 
-    def __init__(self, url: str, params: Optional[dict], headers: Optional[dict], as_json: bool):
+    def __init__(self, url: str, params: Optional[dict], headers: Optional[dict], as_json: Optional[bool]):
         super().__init__()
         self.url = url
         self.params = params
@@ -39,7 +39,8 @@ class _FetchThread(QThread):
         try:
             resp = requests.get(self.url, params=self.params, headers=self.headers, timeout=DEFAULT_TIMEOUT)
             resp.raise_for_status()
-            self.finished_ok.emit(resp.json() if self.as_json else resp.text)
+            # None asks for the raw bytes
+            self.finished_ok.emit(resp.content if self.as_json is None else resp.json() if self.as_json else resp.text)
         except Exception as exc:  # noqa: BLE001 - any network/parse failure is reported, never raised
             logger.debug("Background fetch failed for %s: %s", self.url, exc)
             self.finished_error.emit(str(exc))
@@ -63,7 +64,7 @@ def fetch(
     on_error: Optional[Callable[[str], None]] = None,
     params: Optional[dict] = None,
     headers: Optional[dict] = None,
-    as_json: bool = True,
+    as_json: Optional[bool] = True,
     parent: Optional[QObject] = None,
 ) -> _FetchThread:
     """Fire off a background GET request; callbacks run on the Qt main thread.
@@ -84,3 +85,8 @@ def fetch(
     thread.finished.connect(thread.deleteLater)
     thread.start()
     return thread
+
+
+def fetch_bytes(url: str, on_success: Callable[[bytes], None], on_error: Optional[Callable[[str], None]] = None) -> _FetchThread:
+    """Like fetch(), but delivers the unchanged body (pictures)."""
+    return fetch(url, on_success, on_error, as_json=None)

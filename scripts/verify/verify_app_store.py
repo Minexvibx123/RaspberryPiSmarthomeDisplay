@@ -12,10 +12,11 @@ from PySide6.QtCore import QObject, Signal  # noqa: E402
 from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
 from app.apps.catalog import BUILTIN_APPS, AppCatalog  # noqa: E402
-from app.apps import internet  # noqa: E402
+from app.apps import forecast, internet  # noqa: E402
 from app.apps.games import computer_move, winner  # noqa: E402
 from app.apps.internet import parse_feed  # noqa: E402
 from app.apps.tools import calculate, convert  # noqa: E402
+from app.core.alarms import AlarmService  # noqa: E402
 from app.core.database import Database  # noqa: E402
 from app.core.homeassistant import Entity  # noqa: E402
 from app.core.service_registry import ServiceRegistry  # noqa: E402
@@ -54,11 +55,12 @@ class _State(QObject):
 
 app = QApplication(sys.argv)
 apply_theme(app, BUILT_IN_THEMES[0])
-internet.fetch = lambda *args, **kwargs: None
+internet.fetch = forecast.fetch = lambda *args, **kwargs: None
 root = Path(tempfile.mkdtemp(prefix="homepanel_apps_"))
 try:
     db = Database(root / "homepanel.db")
     state = _State()
+    state.alarms = AlarmService(db, state)
     services = ServiceRegistry()
     services.register("state_manager", state)
     services.register("database", db)
@@ -91,12 +93,11 @@ try:
         raise AssertionError("DTD feed accepted")
 
     lights = catalog.create_view("board_lights")
-    assert lights.grid.count() == 1
-    buttons = {b.text(): b for b in lights.findChildren(QPushButton)}
-    buttons["Aus"].click()
-    assert state.calls[-1] == {"domain": "light", "service": "turn_off", "entity_id": "light.sofa", "data": {}}
+    assert len(lights.cards) == 1
+    lights.cards[0].button.click()
+    assert state.calls[-1] == {"domain": "light", "service": "toggle", "entity_id": "light.sofa", "data": {}}
     climate = catalog.create_view("board_climate")
-    {b.text(): b for b in climate.findChildren(QPushButton)}["+"].click()
+    climate.plus.click()
     assert state.calls[-1]["data"] == {"temperature": 21.5}
     batteries = catalog.create_view("board_batteries")
     security = catalog.create_view("board_security")

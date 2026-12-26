@@ -63,7 +63,7 @@ Verzeichnis [`docs/`](docs/README.md):
 - Einrichtungsassistent beim ersten Start
 - Editor-Modus per 3-Sekunden-Langdruck auf die obere linke Ecke, optional PIN-geschützt
 - Raspberry-Pi-5-Kiosk-Betrieb mit cage, Touch-Rotation und optionaler Browser-Ansicht per noVNC
-- Lokaler App-Store mit Installieren/Entfernen gebündelter Apps: Energie, Medien und Geräte
+- Lokaler App-Store mit Installieren/Entfernen gebündelter Apps: Energie, Musik und Geräte
 - Plugin-System mit grafischer Verwaltung (aktivieren/deaktivieren/neu laden, Fehler werden isoliert angezeigt statt die App abstürzen zu lassen); mitgelieferte Plugins:
   - **System-Monitoring**: CPU/RAM/Speicher/Netzwerk sowie systemd-Dienste (Start/Stop/Neustart mit Bestätigung)
   - **Flashforge**: Live-Status/-Steuerung für Flashforge-3D-Drucker über das dokumentierte TCP-Protokoll (Port 8899) sowie eine **Drucker-Kamera** (MJPEG-Livestream, wird nur bei sichtbarem Widget gestartet)
@@ -71,7 +71,7 @@ Verzeichnis [`docs/`](docs/README.md):
   - **Netzwerk**: Erreichbarkeit einzelner Geräte per Ping und manuelle Suche aktiver Hosts im privaten LAN (maximal `/24`, ohne Portscan)
   - **Docker**: Container-Liste, Start/Stop/Neustart (lokaler Docker-Socket)
   - **Browser**: interner Touch-Browser (optional, QtWebEngine) mit Bookmarks, öffnet sich innerhalb von HomePanel über den App-Launcher
-  - **Energie, Medien, Geräte**: eigenständige Touch-Apps für Energiedaten, HA-Mediaplayer und Entity-Übersicht
+  - **Energie, Musik, Geräte**: eigenständige Touch-Apps für Energiedaten, HA-Mediaplayer und Entity-Übersicht
 - systemd-Service + Kiosk-Skript für Autostart auf dem Pi
 
 ## Projektstruktur
@@ -235,6 +235,19 @@ automatisch als Banner und in der Leiste. Plugins nutzen dieselbe Stelle über
 
 Mit `"icon"` in der `manifest.json` bekommt eine Plugin-App ihr eigenes Symbol
 (Namen siehe `ICON_NAMES` in `app/widgets/icons.py`).
+
+### Apps
+
+- **Räume**: Geräte nach den Bereichen aus Home Assistant, mit Dimmer, Rollladenhöhe, Thermostat und Musik
+- **Heizung & Klima**: Drehrad für die Temperatur, Betriebsart und Gebläsestufe
+- **Musik** (Plugin `media_center`): Cover, Favoriten, Lautstärke und Lautsprechergruppen; Mini-Player in der Schnellleiste
+- **Energie** (Plugin `energy_app`): Energiefluss live und Langzeitstatistik. Die Sensoren werden erkannt und lassen sich zuordnen.
+- **Wecker & Timer**: weckt mit Musik von einem Lautsprecher und schaltet das Display ein. Es klingelt nur das Display, nicht die Browser-Ansicht. Timer melden sich nur auf dem Bildschirm.
+- **Listen**: eigene Listen und To-do-Listen aus Home Assistant
+- **Haus-Check**: Warnungen, offene Türen, schwache Batterien, Ausfälle und Updates
+- **Wetter**, **2048**, **Vier gewinnt**
+
+Beim Antippen eines Textfelds öffnet sich eine deutsche Bildschirmtastatur. Im Browser hat sie eine eigene Taste.
 
 ### Oberfläche testen
 
