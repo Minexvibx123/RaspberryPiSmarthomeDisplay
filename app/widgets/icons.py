@@ -102,6 +102,7 @@ ICON_NAMES: list[str] = [
     "back", "bell", "message", "edit", "palette", "apps", "archive", "globe",
     "up", "down", "stop", "minus", "plus", "close", "check", "play", "pause", "next", "previous",
     "shuffle", "volume", "mute", "note", "link", "refresh", "television", "keyboard",
+    "printer", "previous_axis", "next_axis",
 ]
 
 
@@ -469,6 +470,15 @@ def paint_icon(painter: QPainter, name: str, rect: QRectF, color: QColor) -> Non
     elif name == "television":
         painter.drawRoundedRect(QRectF(cx - r * 0.9, cy - r * 0.65, r * 1.8, r * 1.1), r * 0.12, r * 0.12)
         painter.drawLine(QPointF(cx - r * 0.4, cy + r * 0.75), QPointF(cx + r * 0.4, cy + r * 0.75))
+    elif name in ("previous_axis", "next_axis"):
+        s = -1 if name == "previous_axis" else 1
+        painter.drawPolyline([QPointF(cx - s * r * 0.32, cy - r * 0.65), QPointF(cx + s * r * 0.35, cy), QPointF(cx - s * r * 0.32, cy + r * 0.65)])
+    elif name == "printer":
+        painter.drawRoundedRect(QRectF(cx - r * 0.85, cy - r * 0.85, r * 1.7, r * 1.7), r * 0.16, r * 0.16)
+        painter.drawLine(QPointF(cx - r * 0.85, cy - r * 0.42), QPointF(cx + r * 0.85, cy - r * 0.42))
+        painter.drawPolyline([QPointF(cx - r * 0.2, cy - r * 0.42), QPointF(cx - r * 0.2, cy - r * 0.18), QPointF(cx, cy + r * 0.05),
+                              QPointF(cx + r * 0.2, cy - r * 0.18), QPointF(cx + r * 0.2, cy - r * 0.42)])
+        painter.drawLine(QPointF(cx - r * 0.5, cy + r * 0.48), QPointF(cx + r * 0.5, cy + r * 0.48))
     elif name == "keyboard":
         painter.drawRoundedRect(QRectF(cx - r * 0.92, cy - r * 0.6, r * 1.84, r * 1.2), r * 0.16, r * 0.16)
         for dx in (-0.5, 0.0, 0.5):

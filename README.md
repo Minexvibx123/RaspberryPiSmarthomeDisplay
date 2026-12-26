@@ -245,6 +245,7 @@ Mit `"icon"` in der `manifest.json` bekommt eine Plugin-App ihr eigenes Symbol
 - **Wecker & Timer**: weckt mit Musik von einem Lautsprecher und schaltet das Display ein. Es klingelt nur das Display, nicht die Browser-Ansicht. Timer melden sich nur auf dem Bildschirm.
 - **Listen**: eigene Listen und To-do-Listen aus Home Assistant
 - **Haus-Check**: Warnungen, offene Türen, schwache Batterien, Ausfälle und Updates
+- **3D-Drucker** (Plugin `flashforge`): Kamera, Fortschritt, Steuerung und Steckdose
 - **Wetter**, **2048**, **Vier gewinnt**
 
 Beim Antippen eines Textfelds öffnet sich eine deutsche Bildschirmtastatur. Im Browser hat sie eine eigene Taste.

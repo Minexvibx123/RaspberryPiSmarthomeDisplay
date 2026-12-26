@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bedientest der Oberflaeche mit Touch-Ereignissen (offscreen, ohne Display).
 
-    .venv/bin/python scripts/test-ui.py [shell,apps,nachrichten,verwaltung,neu]
+    .venv/bin/python scripts/test-ui.py [shell,apps,nachrichten,verwaltung,neu,drucker]
 
 Nur in einer Entwicklungskopie starten: der Test schaltet Design und Modus um.
 Dienstaufrufe an Home Assistant werden abgefangen, im Haus schaltet nichts.
@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-GROUPS = (sys.argv[1] if len(sys.argv) > 1 else "shell,apps,nachrichten,verwaltung,neu").split(",")
+GROUPS = (sys.argv[1] if len(sys.argv) > 1 else "shell,apps,nachrichten,verwaltung,neu,drucker").split(",")
 sys.argv = [sys.argv[0], "--windowed"]
 
 from PySide6.QtCore import QEventLoop, QPoint, QTimer  # noqa: E402
@@ -490,6 +490,205 @@ def test_new(window, finger) -> None:
     wait(400)
     window._go_home()
 
+class FakePrinter:
+    """Simulated printer on localhost: raw TCP protocol and an MJPEG camera."""
+
+    def __init__(self):
+        import http.server
+        import socketserver
+        import threading
+
+        from PySide6.QtCore import QBuffer, QByteArray
+        from PySide6.QtGui import QColor, QImage
+
+        self.machine, self.done, self.commands, self.refuse = "BUILDING_FROM_SD", 20, [], False
+        fake = self
+        image = QImage(640, 480, QImage.Format.Format_RGB32)
+        image.fill(QColor("#3A5F4A"))
+        raw = QByteArray()
+        buffer = QBuffer(raw)
+        buffer.open(QBuffer.OpenModeFlag.WriteOnly)
+        image.save(buffer, "JPG")
+        picture = bytes(raw)
+
+        class Control(socketserver.StreamRequestHandler):
+            def handle(self):
+                try:
+                    for line in self.rfile:
+                        self.wfile.write(fake.answer(line.decode().strip().lstrip("~")).encode())
+                except OSError:
+                    pass  # the client hangs up without waiting for the last answer
+
+        class Camera(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=x")
+                self.end_headers()
+                try:
+                    while True:
+                        self.wfile.write(b"--x\r\n\r\n" + picture + b"\r\n")
+                        threading.Event().wait(0.1)
+                except OSError:
+                    pass
+
+            def log_message(self, *_args):
+                pass
+
+        self.servers = []
+        for handler in (Control, Camera):
+            server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), handler)
+            server.daemon_threads = True
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.servers.append(server)
+        self.port, self.camera = (s.server_address[1] for s in self.servers)
+
+    def answer(self, command: str) -> str:
+        if command.startswith("M601"):
+            return f"CMD M601 Received.\r\n{'Control failed' if self.refuse else 'Control Success'}.\r\nok\r\n"
+        if command == "M119":
+            return f"CMD M119 Received.\r\nMachineStatus: {self.machine}\r\nMoveMode: MOVING\r\nLED: 1\r\nCurrentFile: halter.gcode\r\nok\r\n"
+        if command == "M27":
+            return f"CMD M27 Received.\r\nSD printing byte {self.done}/100\r\nLayer: {self.done}/100\r\nok\r\n"
+        if command == "M105":
+            return "CMD M105 Received.\r\nT0:210.5/210.0 T1:0.0/0.0 B:60.2/60.0\r\nok\r\n"
+        if command == "M602":  # control released after every batch
+            return "CMD M602 Received.\r\nControl Release.\r\nok\r\n"
+        self.commands.append(command)
+        self.machine = {"M25": "PAUSED", "M24": "BUILDING_FROM_SD", "M26": "READY"}.get(command, self.machine)
+        return f"CMD {command} Received.\r\nok\r\n"
+
+    def close(self):
+        for server in self.servers:
+            server.shutdown()
+
+
+def test_printer(window, finger) -> None:
+    """Drucker-App gegen einen simulierten Drucker; der echte wird nie angesprochen."""
+    import time as clock
+
+    plugin = window.plugin_manager.get_instance("flashforge")
+    check("Drucker-Plugin geladen", plugin is not None)
+    if plugin is None:
+        return
+    fake, monitor, manager = FakePrinter(), plugin.monitor, window.state_manager
+    calls: list[dict] = []
+    manager.run_service_actions = lambda actions, on_finished=None: calls.extend(actions)
+    plugin._host = lambda: "127.0.0.1"
+    real_get = plugin.settings.get
+    plugin.settings.get = lambda key, default=None: fake.port if key == "port" else real_get(key, default)
+    entry = window.app_catalog.get("flashforge")
+    check("im App-Menue", entry is not None and entry.installed and entry.icon == "printer", entry)
+    switch = manager.get_entity(plugin.power_switch())
+    check("Steckdose erkannt", switch is not None)
+
+    def poll(ms: int = 500) -> None:
+        monitor.refresh()
+        wait(ms)
+
+    def shot(name: str) -> None:
+        window.grab().save(f"/tmp/ui-neu/drucker-{name}.png")
+
+    before = switch.state
+    switch.state = "off"
+    window._open_app("flashforge")
+    wait(600)
+    page = window._app_window.layout().itemAt(1).widget()
+    page.camera.url = f"http://127.0.0.1:{fake.camera}/"
+    check("aus erkannt", monitor.state == "off" and page.camera.reader is None, monitor.state)
+    shot("aus")
+    finger.tap(page.power)
+    check("einschalten ohne Rueckfrage", calls and calls[-1]["service"] == "turn_on", calls)
+    switch.state = "on"
+    poll(900)
+    check("Druck erkannt", monitor.state == "printing" and monitor.data["layer"] == (20, 100) and monitor.data["file"] == "halter.gcode", (monitor.state, monitor.data))
+    check("Kamerabild", page.camera.image is not None)
+    calls.clear()
+    finger.tap(page.power)
+    page._set_power(False)
+    check("Ausschalten beim Druck gesperrt", not calls and not page.power.isEnabled(), calls)
+    monitor._sample = (clock.monotonic() - 600, 10.0)
+    check("Restzeit", 4700 <= (monitor.remaining() or 0) <= 4900, monitor.remaining())
+    page.sync()
+    shot("druckt")
+    finger.tap(page.pause)
+    wait(500)
+    check("Pause", fake.commands == ["M25"] and monitor.state == "paused" and page.pause.text() == "Fortsetzen", (fake.commands, monitor.state))
+    shot("pausiert")
+    finger.tap(page.pause)
+    wait(500)
+    check("Fortsetzen", fake.commands[-1] == "M24" and monitor.state == "printing")
+    fake.commands.clear()
+    page._move("X", 1)
+    check("Achsen beim Druck gesperrt", not fake.commands and not page.home.isEnabled())
+    finger.tap(page.cancel)
+    shot("frage")
+    check("Abbrechen fragt nach", page.ask.isVisible() and not fake.commands)
+    finger.tap(page.no)
+    check("Nein laesst den Druck laufen", not page.ask.isVisible() and not fake.commands)
+    window.notification_center.dismiss_all()
+    finger.tap(page.cancel)
+    finger.tap(page.yes)
+    wait(600)
+    check("Abbrechen", fake.commands == ["M26"] and monitor.state == "ready", (fake.commands, monitor.state))
+    check("eigener Abbruch ohne Meldung", not any(i.id == "flashforge_finished" for i in window.notification_center.items()))
+    page._show_tab(1)
+    page._set_step(50)
+    wait(300)
+    shot("bewegen")
+    fake.commands.clear()
+    finger.tap(page.axis_buttons["X", -1])
+    wait(400)
+    finger.tap(page.axis_buttons["Z", -1])
+    wait(400)
+    moves = [c for c in fake.commands if c.startswith("G1 ")]
+    check("Achsen, Z hoechstens 10 mm", [m.split()[1] for m in moves] == ["X-50", "Z-10"], fake.commands)
+    finger.tap(page.home)
+    wait(400)
+    check("Startposition", fake.commands[-1] == "G28")
+    fake.refuse = True
+    finger.tap(page.home)
+    wait(500)
+    check("Fehler wird gezeigt", page.ask.isVisible() and not monitor.busy and not page.yes.isVisible())
+    finger.tap(page.no)
+    fake.refuse = False
+    poll()
+    calls.clear()
+    finger.tap(page.power)
+    check("Ausschalten fragt nach", not calls and page.ask.isVisible() and "210" in page.question_text.text(), page.question_text.text())
+    finger.tap(page.yes)
+    check("ausgeschaltet", calls and calls[-1]["service"] == "turn_off", calls)
+    # fertiger Druck, waehrend eine andere Seite offen ist
+    fake.machine, fake.done = "BUILDING_FROM_SD", 100
+    poll()
+    window._go_home()
+    wait(500)
+    check("Kamera stoppt beim Verlassen", page.camera.reader is None)
+    fake.machine = "BUILDING_COMPLETED"
+    poll()
+    items = [i for i in window.notification_center.items() if i.id == "flashforge_finished"]
+    check("Meldung Druck fertig", len(items) == 1 and items[0].title == "Druck fertig", items)
+    poll()
+    check("nur eine Meldung", sum(i.id == "flashforge_finished" for i in window.notification_center.items()) == 1)
+    shot("fertig-meldung")
+    items[0].on_open()
+    wait(500)
+    check("Meldung oeffnet die App", window.stack.currentWidget() is window._app_window)
+    # Kamera haengt: Verlassen darf das Panel nicht anhalten oder abstuerzen
+    view = window._app_window.layout().itemAt(1).widget()
+    view.camera.set_active(False, "")
+    view.camera.url = "http://10.255.255.1:9/"
+    view.camera.set_active(True, "")
+    wait(300)
+    started = clock.monotonic()
+    window._go_home()
+    window._open_app("calculator")
+    check("haengende Kamera blockiert nicht", clock.monotonic() - started < 1.0, clock.monotonic() - started)
+    wait(7000)
+    window.notification_center.dismiss_all()
+    switch.state = before
+    fake.close()
+    window._go_home()
+
 
 def main() -> int:
     app = QApplication(sys.argv)
@@ -505,7 +704,7 @@ def main() -> int:
     window.show()
     wait(3000)
     finger = Finger(window)
-    for name, test in (("shell", test_shell), ("apps", test_apps), ("nachrichten", test_messages), ("verwaltung", test_admin), ("neu", test_new)):
+    for name, test in (("shell", test_shell), ("apps", test_apps), ("nachrichten", test_messages), ("verwaltung", test_admin), ("neu", test_new), ("drucker", test_printer)):
         if name in GROUPS:
             try:
                 test(window, finger)

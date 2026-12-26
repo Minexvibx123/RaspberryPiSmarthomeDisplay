@@ -1,6 +1,6 @@
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QImage, QPixmap
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QPushButton
 
 from app.widgets.base import BaseWidget, PropertyDef
 
@@ -50,6 +50,28 @@ class _MjpegReader(QThread):
                 if not self._quit:
                     self.offline.emit()
                     self.msleep(2000)
+
+
+_READERS: set = set()
+
+
+def start_reader(url, on_frame, on_offline):
+    """Start a camera stream. Qt aborts the whole panel if a running thread is
+    destroyed, so the set keeps it until it has really finished."""
+    reader = _MjpegReader(url)
+    reader.frame_ready.connect(on_frame)
+    reader.offline.connect(on_offline)
+    reader.finished.connect(lambda: _READERS.discard(reader))
+    _READERS.add(reader)
+    reader.start()
+    return reader
+
+
+def stop_reader(reader):
+    """Ask the stream to end without waiting; a pending connection may take seconds."""
+    for signal in (reader.frame_ready, reader.offline):
+        signal.disconnect()
+    reader.stop()
 
 
 class _StatusFetch(QThread):
@@ -155,109 +177,6 @@ class PrintControlWidget(BaseWidget):
         QMessageBox.critical(self, "Flashforge", f"Befehl fehlgeschlagen:\n{error}")
 
 
-class PrintJogWidget(QWidget):
-    """Touch-first X/Y/Z jog control for the Flashforge app view."""
-
-    STEPS = (1, 10, 50)
-
-    def __init__(self, config, parent=None):
-        super().__init__(parent)
-        self.config = config
-        self.step = 10
-        self._step_buttons = []
-
-        self.setObjectName("jogPanel")
-        self.setStyleSheet(
-            "QWidget#jogPanel { background-color: rgba(23,24,32,200); border-radius: 16px;"
-            " border: 1px solid rgba(255,255,255,30); }"
-            "QWidget#jogPanel QLabel { background: transparent; }"
-            "QWidget#jogPanel QPushButton { background-color: #2A2C3A; color: #FFFFFF;"
-            " border: 1px solid rgba(255,255,255,40); border-radius: 10px; font-size: 18px; }"
-            "QWidget#jogPanel QPushButton:pressed { background-color: #4C8DFF; }"
-            "QWidget#jogPanel QPushButton:checked { background-color: #4C8DFF; color: #FFFFFF; }"
-        )
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(10)
-
-        header = QHBoxLayout()
-        title = QLabel("Achsensteuerung")
-        title.setStyleSheet("font-size: 18px; font-weight: 700; color: #FFFFFF;")
-        header.addWidget(title)
-        header.addStretch(1)
-        for mm in self.STEPS:
-            btn = QPushButton(f"{mm} mm")
-            btn.setCheckable(True)
-            btn.setMinimumHeight(36)
-            btn.setFixedWidth(58)
-            btn.setChecked(mm == self.step)
-            btn.clicked.connect(lambda _checked=False, s=mm: self._set_step(s))
-            header.addWidget(btn)
-            self._step_buttons.append(btn)
-        layout.addLayout(header)
-
-        grid = QGridLayout()
-        grid.setSpacing(8)
-        for column, axis in enumerate(("X", "Y", "Z")):
-            axis_label = QLabel(axis)
-            axis_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            axis_label.setStyleSheet("font-size: 22px; font-weight: 800; color: #4C8DFF;")
-            grid.addWidget(axis_label, 0, column)
-            minus = QPushButton("\u2212")
-            minus.setMinimumHeight(52)
-            minus.clicked.connect(lambda _checked=False, a=axis: self._start_jog(a, -1))
-            grid.addWidget(minus, 1, column)
-            plus = QPushButton("\uff0b")
-            plus.setMinimumHeight(52)
-            plus.clicked.connect(lambda _checked=False, a=axis: self._start_jog(a, 1))
-            grid.addWidget(plus, 2, column)
-        layout.addLayout(grid, 1)
-
-        home_btn = QPushButton("Home (alle Achsen)")
-        home_btn.setMinimumHeight(48)
-        home_btn.clicked.connect(self._home)
-        layout.addWidget(home_btn)
-
-        self.feedback = QLabel("")
-        self.feedback.setStyleSheet("font-size: 13px; color: #9AA0B4;")
-        self.feedback.setWordWrap(True)
-        layout.addWidget(self.feedback)
-
-        self._feedback_timer = QTimer(self)
-        self._feedback_timer.setSingleShot(True)
-        self._feedback_timer.timeout.connect(lambda: self.feedback.setText(""))
-
-    def _host_port(self):
-        return self.config.get("printer_host", "192.168.178.112"), int(self.config.get("printer_port", 8899))
-
-    def _set_step(self, mm):
-        self.step = mm
-        for btn, value in zip(self._step_buttons, self.STEPS):
-            btn.setChecked(value == mm)
-
-    def _start_jog(self, axis, direction):
-        delta = direction * self.step
-        self._flash(f"{'X' if axis == 'X' else ''}{'Y' if axis == 'Y' else ''}{'Z' if axis == 'Z' else ''}{('+' if delta >= 0 else '')}{delta} mm")
-        kwargs = {"dx": 0.0, "dy": 0.0, "dz": 0.0}
-        if axis == "X": kwargs["dx"] = float(delta)
-        elif axis == "Y": kwargs["dy"] = float(delta)
-        else: kwargs["dz"] = float(delta)
-        thread = _CommandThread(*self._host_port(), lambda client: client.move(**kwargs), self)
-        thread.failed.connect(lambda error: self._flash(f"Fehler: {error}"))
-        thread.start()
-
-    def _home(self):
-        self._flash("Home läuft...")
-        thread = _CommandThread(*self._host_port(), lambda client: client.home(), self)
-        thread.failed.connect(lambda error: self._flash(f"Fehler: {error}"))
-        thread.start()
-
-    def _flash(self, message):
-        self.feedback.setText(message)
-        self._feedback_timer.start(3000)
-
-
 class FlashforgeCameraWidget(BaseWidget):
     type_name = "flashforge_camera"
     display_name = "Drucker-Kamera"
@@ -297,12 +216,7 @@ class FlashforgeCameraWidget(BaseWidget):
         self._starting = True
         try:
             self._stop_stream()
-            reader = _MjpegReader(self._stream_url())
-            reader.frame_ready.connect(self._on_frame)
-            reader.offline.connect(self._on_offline)
-            reader.finished.connect(reader.deleteLater)
-            self._reader = reader
-            reader.start()
+            self._reader = start_reader(self._stream_url(), self._on_frame, self._on_offline)
         finally:
             self._starting = False
 
@@ -310,9 +224,7 @@ class FlashforgeCameraWidget(BaseWidget):
         reader = self._reader
         self._reader = None
         if reader is not None:
-            reader.stop()
-            if reader.isRunning():
-                reader.wait(300)
+            stop_reader(reader)
 
     def _on_frame(self, data):
         try:

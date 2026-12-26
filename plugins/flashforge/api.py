@@ -28,14 +28,7 @@ class FlashforgeClient:
         return "ok"
 
     def status(self) -> dict[str, object]:
-        machine = self.command("M119")
-        progress = self.command("M27")
-        temperatures = self.command("M105")
-        status = re.search(r"MachineStatus:\s*(\S+)", machine)
-        bytes_match = re.search(r"SD printing byte\s+(\d+)/(\d+)", progress)
-        nozzle = re.search(r"T0:\s*([\d.]+)/([\d.]+)", temperatures)
-        bed = re.search(r"B:\s*([\d.]+)/([\d.]+)", temperatures)
-        return {"status": status.group(1) if status else "UNKNOWN", "progress": round(100 * int(bytes_match.group(1)) / int(bytes_match.group(2)), 1) if bytes_match and int(bytes_match.group(2)) else 0, "nozzle": tuple(map(float, nozzle.groups())) if nozzle else None, "bed": tuple(map(float, bed.groups())) if bed else None}
+        return parse_status(*self._run(["M119", "M27", "M105"]))
 
     def pause(self) -> str: return self.command("M25")
     def resume(self) -> str: return self.command("M24")
@@ -70,3 +63,30 @@ class FlashforgeClient:
             if not chunk: break
             data += chunk
         return data.decode(errors="replace")
+
+
+def parse_status(machine: str, progress: str, temperatures: str) -> dict[str, object]:
+    """Turn the three raw answers into one record; "state" is what the app shows."""
+    status = re.search(r"MachineStatus:\s*(\S+)", machine)
+    move = re.search(r"MoveMode:\s*(\S+)", machine)
+    file = re.search(r"CurrentFile:[ \t]*([^\r\n]*)", machine)
+    done = re.search(r"SD printing byte\s+(\d+)/(\d+)", progress)
+    layer = re.search(r"Layer:\s*(\d+)/(\d+)", progress)
+    nozzle = re.search(r"T0:\s*([\d.]+)/([\d.]+)", temperatures)
+    bed = re.search(r"B:\s*([\d.]+)/([\d.]+)", temperatures)
+    raw = status.group(1) if status else "UNKNOWN"
+    if raw.startswith("PAUSE") or (raw.startswith("BUILDING") and move and move.group(1).startswith("PAUSE")):
+        state = "paused"
+    elif raw == "BUILDING_COMPLETED":
+        state = "done"
+    elif raw.startswith("BUILDING"):
+        state = "printing"
+    else:
+        state = "ready" if raw == "READY" else "busy"
+    return {
+        "status": raw, "state": state, "file": file.group(1).strip() if file else "",
+        "progress": round(100 * int(done.group(1)) / int(done.group(2)), 1) if done and int(done.group(2)) else 0,
+        "layer": tuple(map(int, layer.groups())) if layer and int(layer.group(2)) else None,
+        "nozzle": tuple(map(float, nozzle.groups())) if nozzle else None,
+        "bed": tuple(map(float, bed.groups())) if bed else None,
+    }

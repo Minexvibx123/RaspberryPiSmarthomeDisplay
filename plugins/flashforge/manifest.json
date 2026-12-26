@@ -1,1 +1,11 @@
-{"id":"flashforge","name":"Flashforge 5M Pro","version":"1.0.0","description":"TCP integration for Flashforge printers","author":"HomePanel","enabled":true,"category":"hardware","requires":[]}
+{
+  "id": "flashforge",
+  "name": "3D-Drucker",
+  "version": "2.0.0",
+  "description": "Flashforge Adventurer 5M Pro: Kamera, Fortschritt, Steuerung und Steckdose",
+  "author": "HomePanel",
+  "enabled": true,
+  "category": "apps",
+  "requires": [],
+  "icon": "printer"
+}
