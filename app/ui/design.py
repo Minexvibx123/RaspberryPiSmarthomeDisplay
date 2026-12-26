@@ -1,9 +1,11 @@
 """Design tokens, contrast helpers and the Qt styling shared by every screen."""
 from __future__ import annotations
 
+import os
+
 from PySide6.QtGui import QColor, QLinearGradient, QPalette
 
-_FONT = "Noto Sans, DejaVu Sans, sans-serif"
+_FONT = "Roboto, Inter, Noto Sans, DejaVu Sans, sans-serif"
 
 BUILT_IN_THEMES: list[dict] = [
     {"name": "Aurora", "mode": "dark", "background": "#0D1412", "surface": "#16211E",
@@ -119,6 +121,36 @@ def widget_default(key: str):
     return None
 
 
+def token(name: str) -> str:
+    """Resolved colour of the active theme, for widgets that paint themselves."""
+    t = _ACTIVE
+    if name == "danger":
+        return "#F2877E" if t.get("mode") == "dark" else "#B3261E"
+    if name == "tonal":
+        return mix(t["surface_alt"], t["primary"], 0.28)
+    if name == "on_tonal":
+        return readable(t["text"], token("tonal"))
+    if name == "tile":
+        return mix(t["surface_alt"], t["text"], 0.05)
+    if name == "on_tile":
+        return readable(t["text"], token("tile"))
+    if name == "on_primary":
+        return readable("#FFFFFF", t["primary"])
+    if name == "text":
+        return readable(t["text"], t["background"])
+    if name == "text_secondary":
+        return readable(t["text_secondary"], t["background"])
+    if name == "primary":
+        return readable(t["primary"], t["surface"], 3.0)
+    return t[name]
+
+
+def themed_icon(name: str, size: int = 48):
+    from app.widgets.icons import icon_qicon
+
+    return icon_qicon(name, size, token("text"))
+
+
 def canvas_gradient(width: int, height: int) -> QLinearGradient:
     t = _ACTIVE
     gradient = QLinearGradient(0, 0, width * 0.4, height)
@@ -148,6 +180,38 @@ def build_palette(theme: dict) -> QPalette:
     return palette
 
 
+_GLYPHS = {
+    "chevron": [[(8, 13), (18, 23), (28, 13)]],
+    "plus": [[(18, 8), (18, 28)], [(8, 18), (28, 18)]],
+    "minus": [[(8, 18), (28, 18)]],
+    "check": [[(8, 19), (15, 26), (28, 11)]],
+}
+
+
+def _glyph(name: str, color: str) -> str:
+    """Path of a small image for stylesheets, which cannot draw shapes themselves."""
+    import tempfile
+    from pathlib import Path
+
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QImage, QPainter, QPen
+
+    folder = Path(tempfile.gettempdir()) / f"homepanel-ui-{os.getuid() if hasattr(os, 'getuid') else 0}"
+    path = folder / f"{name}-{QColor(color).name()[1:]}.png"
+    if not path.exists():
+        folder.mkdir(mode=0o700, exist_ok=True)
+        image = QImage(36, 36, QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(color), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        for line in _GLYPHS[name]:
+            painter.drawPolyline([QPointF(x, y) for x, y in line])
+        painter.end()
+        image.save(str(path))
+    return path.as_posix()
+
+
 def build_stylesheet(theme: dict) -> str:
     t = _tokens(theme)
     bg, surface, alt = t["background"], t["surface"], t["surface_alt"]
@@ -157,7 +221,7 @@ def build_stylesheet(theme: dict) -> str:
     control = max(8, radius - 4)
     font, size = t["font_family"], int(t.get("font_size_base", 16))
     dark = t.get("mode") == "dark"
-    border = rgba("#FFFFFF" if dark else "#14281F", 0.12 if dark else 0.16)
+    border = rgba("#FFFFFF" if dark else "#14281F", 0.08 if dark else 0.10)
     track = rgba("#FFFFFF" if dark else "#14281F", 0.14 if dark else 0.12)
     on_surface, on_alt = readable(text, surface), readable(text, alt)
     on_bg = readable(text, bg)
@@ -170,6 +234,12 @@ def build_stylesheet(theme: dict) -> str:
     on_danger = readable("#FFFFFF", danger)
     badge_ok = readable(accent, bg, 3.0)
     badge_bad = readable(danger, bg, 3.0)
+    tile = mix(alt, text, 0.05)
+    on_tile = readable(text, tile)
+    tile_muted = readable(muted_text, tile)
+    tonal = mix(alt, primary, 0.28)
+    on_tonal = readable(text, tonal)
+    shade = mix(bg, surface, 0.75)
     return f"""
     QMainWindow, QDialog {{ background-color: {bg}; color: {on_bg}; font-family: {font}; font-size: {size}px; }}
     QWidget {{ color: {on_bg}; font-family: {font}; font-size: {size}px; selection-background-color: {primary}; selection-color: {on_primary}; }}
@@ -181,29 +251,74 @@ def build_stylesheet(theme: dict) -> str:
     QGroupBox::title {{ subcontrol-origin: margin; left: 14px; padding: 0 6px; color: {readable(muted_text, surface, 3.5)}; }}
     QFrame#appCard {{ background-color: {surface}; border: 1px solid {border}; border-radius: {radius}px; }}
     QFrame#appCard QLabel {{ color: {on_surface}; }}
-    QPushButton {{ background-color: {alt}; color: {on_alt}; border: 1px solid {border}; border-radius: {control}px; min-height: 40px; padding: 6px 16px; font-weight: 600; }}
-    QPushButton:hover {{ background-color: {hover_bg}; color: {on_hover}; border-color: {primary}; }}
+    QPushButton {{ background-color: {tile}; color: {on_tile}; border: 1px solid transparent; border-radius: {control}px; min-height: 40px; padding: 6px 16px; font-weight: 600; }}
+    QPushButton:hover {{ background-color: {hover_bg}; color: {on_hover}; }}
+    QPushButton:focus {{ outline: none; }}
     QPushButton:pressed, QPushButton:checked {{ background-color: {primary}; color: {on_primary}; border-color: {primary}; }}
     QPushButton:disabled {{ color: {muted_text}; background-color: {mix(alt, bg, 0.5)}; border-color: transparent; }}
     QPushButton[variant="primary"] {{ background-color: {primary}; color: {on_primary}; border-color: {primary}; }}
     QPushButton[variant="primary"]:hover {{ background-color: {mix(primary, '#FFFFFF', 0.14)}; color: {readable('#FFFFFF', mix(primary, '#FFFFFF', 0.14))}; }}
     QPushButton[variant="danger"] {{ background-color: {danger}; color: {on_danger}; border-color: {danger}; }}
-    QPushButton#iconButton {{ min-height: 0; padding: 0; border-radius: 20px; font-size: 18px; }}
+    QPushButton[variant="tonal"] {{ background-color: {tonal}; color: {on_tonal}; }}
+    QPushButton#iconButton {{ min-height: 0; padding: 0; border-radius: 22px; font-size: 17px; background: transparent; }}
+    QPushButton#iconButton:pressed {{ background-color: {tonal}; color: {on_tonal}; }}
+    #statusBar {{ background-color: {bg}; }}
+    #gestureBar {{ background-color: {bg}; }}
+    #statusClock {{ font-size: 16px; font-weight: 700; }}
+    #statusMuted {{ color: {readable(muted_text, bg)}; font-size: 14px; }}
+    #statusBad {{ color: {readable(danger, bg)}; font-size: 14px; font-weight: 700; }}
+    #screenTitle {{ font-size: 24px; font-weight: 700; }}
+    #sectionTitle {{ font-size: 18px; font-weight: 700; }}
+    #shadePanel {{ background-color: {shade}; border: none; border-bottom-left-radius: 32px; border-bottom-right-radius: 32px; }}
+    #shadeClock {{ font-size: 44px; font-weight: 300; }}
+    QPushButton#quickTile {{ background-color: {tile}; border-radius: 26px; min-height: 68px; padding: 0; text-align: left; }}
+    QPushButton#quickTile:pressed {{ background-color: {tonal}; }}
+    QPushButton#quickTile[active="true"] {{ background-color: {primary}; }}
+    #tileTitle {{ padding: 0; color: {on_tile}; font-size: 15px; font-weight: 700; }}
+    #tileState {{ color: {tile_muted}; font-size: 13px; }}
+    #tileTitle[active="true"], #tileState[active="true"] {{ color: {on_primary}; }}
+    #notificationCard {{ background-color: {tile}; border-radius: 22px; }}
+    #notificationCard[floating="true"] {{ background-color: {mix(tile, text, 0.05)}; border: 1px solid {border}; }}
+    #cardTitle {{ color: {on_tile}; font-size: 16px; font-weight: 700; }}
+    #cardText {{ color: {on_tile}; font-size: 15px; }}
+    #cardMuted {{ color: {tile_muted}; font-size: 13px; }}
+    #messageSheet {{ background-color: {mix(surface, text, 0.04)}; border-radius: 32px; }}
+    #messageTitle {{ color: {on_surface}; font-size: 24px; font-weight: 700; }}
+    #messageText {{ color: {on_surface}; font-size: 20px; }}
+    QPushButton#launcherTile {{ background: transparent; border-radius: 24px; padding: 0; min-height: 134px; }}
+    QPushButton#launcherTile:pressed {{ background-color: {tile}; }}
+    #launcherLabel {{ font-size: 14px; font-weight: 600; }}
+    QPushButton#chip {{ min-height: 26px; padding: 5px 18px; border-radius: 19px; font-size: 14px; }}
+    QPushButton#chip:checked {{ background-color: {tonal}; color: {on_tonal}; border-color: transparent; }}
+    QPushButton#toolButton {{ padding: 4px 9px; font-size: 13px; }}
+    QPushButton#settingsRow {{ background: transparent; border-radius: 26px; min-height: 54px; padding: 0; text-align: left; }}
+    QPushButton#themeCard {{ min-height: 110px; padding: 0; }}
+    #shadeList {{ background: transparent; }}
+    QPushButton#settingsRow:checked, QPushButton#settingsRow:pressed {{ background-color: {tonal}; border-color: transparent; }}
+    #settingsRowTitle {{ font-size: 16px; font-weight: 700; }}
+    #settingsPane {{ background-color: {surface}; border-radius: 28px; }}
+    QPushButton#navDeleteButton {{ min-height: 0; padding: 0; border-radius: 17px; background: transparent; color: {badge_bad}; }}
     QPushButton#appTile {{ background-color: {surface}; color: {on_surface}; border: 1px solid {border}; border-radius: {radius}px; min-height: 104px; padding: 12px; text-align: left; font-weight: 600; }}
     QPushButton#appTile:hover {{ border: 2px solid {primary}; background-color: {mix(surface, primary, 0.1)}; color: {readable(text, mix(surface, primary, 0.1))}; }}
     QPushButton#appTile QLabel {{ color: {on_surface}; background: transparent; }}
     QPushButton#appTile:hover QLabel {{ color: {readable(text, mix(surface, primary, 0.1))}; }}
-    QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QTimeEdit, QDateEdit, QComboBox {{ background-color: {surface}; color: {on_surface}; border: 1px solid {border}; border-radius: {control}px; min-height: 36px; padding: 4px 10px; }}
+    QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QTimeEdit, QDateEdit, QComboBox {{ background-color: {tile}; color: {on_tile}; border: 1px solid {border}; border-radius: {control}px; min-height: 36px; padding: 4px 10px; }}
     QTextEdit, QPlainTextEdit {{ padding: 8px; }}
     QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{ border: 2px solid {primary}; }}
     QLineEdit:disabled, QComboBox:disabled {{ color: {muted_text}; }}
-    QComboBox::drop-down {{ border: none; width: 28px; }}
+    QComboBox::drop-down {{ border: none; width: 40px; }}
+    QComboBox::down-arrow {{ image: url({_glyph('chevron', tile_muted)}); width: 18px; height: 18px; }}
+    QAbstractSpinBox {{ padding-right: 104px; }}
+    QAbstractSpinBox::up-button {{ subcontrol-origin: padding; subcontrol-position: right center; right: 2px; width: 48px; height: 40px; border: none; border-radius: 12px; background: {tonal}; }}
+    QAbstractSpinBox::down-button {{ subcontrol-origin: padding; subcontrol-position: right center; right: 54px; width: 48px; height: 40px; border: none; border-radius: 12px; background: {tonal}; }}
+    QAbstractSpinBox::up-arrow {{ image: url({_glyph('plus', on_tonal)}); width: 18px; height: 18px; }}
+    QAbstractSpinBox::down-arrow {{ image: url({_glyph('minus', on_tonal)}); width: 18px; height: 18px; }}
     QComboBox QAbstractItemView {{ background-color: {surface}; color: {on_surface}; border: 1px solid {border}; selection-background-color: {primary}; selection-color: {on_primary}; outline: none; }}
     QCheckBox, QRadioButton {{ spacing: 10px; }}
     QCheckBox::indicator, QRadioButton::indicator {{ width: 24px; height: 24px; border: 2px solid {muted_text}; background: {surface}; }}
     QCheckBox::indicator {{ border-radius: 7px; }}
     QRadioButton::indicator {{ border-radius: 12px; }}
-    QCheckBox::indicator:checked, QRadioButton::indicator:checked {{ background: {primary}; border-color: {primary}; }}
+    QCheckBox::indicator:checked, QRadioButton::indicator:checked {{ background: {primary}; border-color: {primary}; image: url({_glyph('check', on_primary)}); }}
     QTabWidget::pane {{ border: 1px solid {border}; border-radius: {radius}px; top: -1px; background: {surface}; }}
     QTabBar::tab {{ color: {readable(muted_text, bg, 3.5)}; background: transparent; border: none; border-bottom: 3px solid transparent; padding: 12px 18px; min-height: 28px; font-weight: 600; }}
     QTabBar::tab:selected {{ color: {readable(primary, bg, 3.5)}; border-bottom: 3px solid {primary}; }}
@@ -223,22 +338,34 @@ def build_stylesheet(theme: dict) -> str:
     QProgressBar {{ background-color: {track}; border: none; border-radius: 8px; min-height: 16px; text-align: center; color: {on_bg}; }}
     QProgressBar::chunk {{ background-color: {primary}; border-radius: 8px; }}
     QScrollArea {{ border: none; background: transparent; }}
-    QScrollBar:vertical {{ width: 12px; background: transparent; margin: 2px; }}
+    QScrollBar:vertical {{ width: 9px; background: transparent; margin: 2px; }}
     QScrollBar:horizontal {{ height: 12px; background: transparent; margin: 2px; }}
-    QScrollBar::handle:vertical {{ background: {track}; border-radius: 5px; min-height: 36px; }}
+    QScrollBar::handle:vertical {{ background: {track}; border-radius: 2px; min-height: 36px; }}
     QScrollBar::handle:horizontal {{ background: {track}; border-radius: 5px; min-width: 36px; }}
     QScrollBar::handle:hover {{ background: {primary}; }}
     QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
     QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+    QSlider:horizontal {{ min-height: 30px; }}
     QSlider::groove:horizontal {{ height: 8px; background: {track}; border-radius: 4px; }}
     QSlider::sub-page:horizontal {{ background: {primary}; border-radius: 4px; }}
-    QSlider::handle:horizontal {{ background: {primary}; width: 26px; height: 26px; margin: -9px 0; border-radius: 13px; border: 3px solid {surface}; }}
+    QSlider::handle:horizontal {{ background: {primary}; width: 24px; height: 24px; margin: -8px 0; border-radius: 12px; }}
     #connectionBadgeOk {{ color: {badge_ok}; font-weight: 700; }}
     #connectionBadgeBad {{ color: {badge_bad}; font-weight: 700; }}
-    #navBar {{ background-color: {surface}; border-top: 1px solid {border}; }}
-    #navButton {{ min-height: 0; color: {readable(muted_text, surface, 3.5)}; border: 1px solid transparent; border-radius: {control}px; background: transparent; font-size: 13px; font-weight: 600; padding: 4px 10px; }}
-    #navButton:hover {{ color: {on_surface}; background: {alt}; }}
-    #navButtonActive {{ min-height: 0; color: {on_active}; border: 1px solid {rgba(primary, 0.5)}; border-radius: {control}px; background: {active_bg}; font-size: 13px; font-weight: 800; padding: 4px 10px; }}
+    #navBar {{ background-color: {bg}; }}
+    #keyboard {{ background-color: {shade}; border-top-left-radius: 24px; border-top-right-radius: 24px; }}
+    QPushButton#keyCap, QPushButton#keySpecial, QPushButton#keyEnter {{ min-height: 48px; padding: 0; border-radius: 12px; font-size: 20px; font-weight: 500; }}
+    QPushButton#keySpecial {{ background-color: {tonal}; color: {on_tonal}; font-size: 17px; }}
+    QPushButton#keyEnter, QPushButton#keySpecial[active="true"] {{ background-color: {primary}; color: {on_primary}; font-size: 17px; }}
+    QPushButton#keyCap:pressed, QPushButton#keySpecial:pressed, QPushButton#keyEnter:pressed {{ background-color: {mix(primary, text, 0.25)}; color: {readable(on_primary, mix(primary, text, 0.25))}; }}
+    QPushButton#choice {{ min-height: 40px; padding: 4px 6px; border-radius: 22px; font-size: 14px; }}
+    QPushButton#favourite {{ min-height: 54px; padding: 2px 14px; border-radius: 18px; text-align: left; font-size: 15px; }}
+    QPushButton#listItem {{ min-height: 56px; padding: 0; border-radius: 18px; background-color: {surface}; }}
+    QPushButton#listItem:pressed {{ background-color: {tonal}; }}
+    #bigDigits {{ font-size: 60px; font-weight: 700; }}
+    #alarmTime {{ font-size: 38px; font-weight: 700; }}
+    QFrame#appCard QLabel#alarmTimeOff {{ font-size: 38px; font-weight: 400; color: {readable(muted_text, surface)}; }}
+    #ringClock {{ font-size: 150px; font-weight: 300; }}
+    #ringLabel {{ font-size: 32px; font-weight: 700; }}
     """
 
 

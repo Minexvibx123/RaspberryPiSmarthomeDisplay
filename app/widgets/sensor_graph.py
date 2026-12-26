@@ -1,14 +1,45 @@
 """Sensor history graph widget."""
 from __future__ import annotations
 
+import math
 import time
-from typing import Any
+from datetime import datetime, timedelta, timezone
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QLabel
+from shiboken6 import isValid
 
+from app.apps.kit import tr
 from app.widgets.base import BaseWidget, PropertyDef
+
+
+MAX_POINTS = 240
+
+
+def _number(state) -> float | None:
+    """Plottable value, or None for gaps such as 'unavailable'."""
+    text = str(state).lower()
+    if text in ("on", "off"):
+        return 1.0 if text == "on" else 0.0
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _thin_out(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Average neighbouring points so that a busy sensor stays cheap to paint."""
+    if len(points) <= MAX_POINTS:
+        return points
+    first, span = points[0][0], max(1e-6, points[-1][0] - points[0][0])
+    buckets: dict[int, list[tuple[float, float]]] = {}
+    for point in points[:-1]:
+        buckets.setdefault(int((point[0] - first) / span * (MAX_POINTS - 2)), []).append(point)
+    result = [(sum(p[0] for p in group) / len(group), sum(p[1] for p in group) / len(group))
+              for _index, group in sorted(buckets.items())]
+    return result + [points[-1]]
 
 
 class SensorGraphWidget(BaseWidget):
@@ -28,7 +59,35 @@ class SensorGraphWidget(BaseWidget):
 
     def __init__(self, widget_id: int, config: dict, state_manager=None, parent=None):
         self._data_points: list[tuple[float, float]] = []
+        self._history_for: tuple | None = None
         super().__init__(widget_id, config, state_manager, parent)
+        if state_manager is not None:
+            state_manager.connection_status_changed.connect(self._load_history)
+            self._load_history()
+
+    def _load_history(self, *_args) -> None:
+        entity_id = self.config.get("entity_id")
+        if not entity_id or not self.state_manager.connected or self.state_manager.demo_mode:
+            return
+        start = datetime.now(timezone.utc) - timedelta(hours=float(self.get_prop("history_hours", 24)))
+        self.state_manager.send_websocket_command({
+            "type": "history/history_during_period", "start_time": start.isoformat(), "entity_ids": [entity_id],
+            "minimal_response": True, "no_attributes": True, "significant_changes_only": False,
+        }, lambda ok, result, _error: self._on_history(entity_id, result) if ok and isValid(self) else None)
+
+    def _on_history(self, entity_id: str, result) -> None:
+        if entity_id != self.config.get("entity_id") or not isinstance(result, dict):
+            return
+        points = []
+        for row in result.get(entity_id) or []:
+            value, changed = _number(row.get("s")), row.get("lu") or row.get("lc")
+            if value is not None and changed:
+                points.append((float(changed), value))
+        if points:
+            newest = points[-1][0]
+            points += [point for point in self._data_points if point[0] > newest]
+            self._data_points = _thin_out(points)
+            self.update()
 
     def build_ui(self) -> None:
         while self.content_layout.count():
@@ -67,30 +126,25 @@ class SensorGraphWidget(BaseWidget):
             
         # Update current value label
         unit = e.attributes.get("unit_of_measurement", "")
+        val_float = _number(e.state)
         try:
-            val_float = float(e.state)
-            val_str = f"{val_float:.1f}"
+            val_str = f"{float(e.state):.1f}"
         except (ValueError, TypeError):
-            val_str = str(e.state)
-            val_float = 1.0 if str(e.state).lower() in ("on", "true", "1") else 0.0
+            val_str = tr(e.state)
             
         self.value_label.setText(f"{val_str} {unit}".strip())
         
         # Update data points
         now = time.time()
-        self._data_points.append((now, val_float))
+        if val_float is not None:
+            self._data_points.append((now, val_float))
         
         # Trim old data points
         history_seconds = self.get_prop("history_hours", 24) * 3600
         cutoff_time = now - history_seconds
         self._data_points = [p for p in self._data_points if p[0] >= cutoff_time]
         
-        # Limit max points to avoid performance issues
-        if len(self._data_points) > 200:
-            # Keep every nth point to reduce size but maintain span
-            step = len(self._data_points) / 200.0
-            self._data_points = [self._data_points[int(i * step)] for i in range(200)]
-            
+        self._data_points = _thin_out(self._data_points)
         self.update()  # Trigger repaint
 
     def paintEvent(self, event) -> None:

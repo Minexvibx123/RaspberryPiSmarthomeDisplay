@@ -44,10 +44,6 @@ class EditorScreen(QWidget):
 
         toolbar = QHBoxLayout()
         toolbar.setContentsMargins(10, 8, 10, 8)
-        title = QLabel("Editor-Modus")
-        title.setStyleSheet("font-size: 18px; font-weight: 700;")
-        toolbar.addWidget(title)
-        toolbar.addStretch()
 
         self.grid_btn = QPushButton("Raster: Aus")
         self.grid_btn.clicked.connect(self._toggle_grid)
@@ -55,9 +51,9 @@ class EditorScreen(QWidget):
         self.grid_size_combo.addItems(["10 px", "20 px", "40 px", "80 px"])
         self.grid_size_combo.setCurrentText("20 px")
         self.grid_size_combo.currentTextChanged.connect(self._change_grid_size)
-        self.undo_btn = QPushButton("\u21B6 Rückgängig")
+        self.undo_btn = QPushButton("\u21B6 Zurück")
         self.undo_btn.clicked.connect(self.undo)
-        self.redo_btn = QPushButton("\u21B7 Wiederholen")
+        self.redo_btn = QPushButton("\u21B7 Vor")
         self.redo_btn.clicked.connect(self.redo)
         self.add_btn = QPushButton("+ Element")
         self.add_btn.clicked.connect(self._add_element)
@@ -67,14 +63,14 @@ class EditorScreen(QWidget):
         self.copy_btn.clicked.connect(self._copy_selected)
         self.paste_btn = QPushButton("Einfügen")
         self.paste_btn.clicked.connect(self._paste)
-        self.save_template_btn = QPushButton("Als Vorlage speichern")
+        self.save_template_btn = QPushButton("Als Vorlage")
         self.save_template_btn.clicked.connect(self._save_widget_template)
         self.insert_template_btn = QPushButton("Vorlage einfügen")
         self.insert_template_btn.clicked.connect(self._insert_widget_template)
         self.cancel_btn = QPushButton("Abbrechen")
         self.cancel_btn.clicked.connect(self._cancel)
         self.save_btn = QPushButton("Speichern")
-        self.save_btn.setStyleSheet("background-color: #33D9B2; color: #08281F; font-weight: 700;")
+        self.save_btn.setProperty("variant", "primary")
         self.save_btn.clicked.connect(self._save)
         for b in (
             self.grid_btn, self.grid_size_combo, self.undo_btn, self.redo_btn,
@@ -82,6 +78,8 @@ class EditorScreen(QWidget):
             self.save_template_btn, self.insert_template_btn, self.cancel_btn,
             self.save_btn,
         ):
+            if isinstance(b, QPushButton):
+                b.setObjectName("toolButton")
             toolbar.addWidget(b)
         root.addLayout(toolbar)
 

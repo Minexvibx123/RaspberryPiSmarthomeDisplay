@@ -6,6 +6,7 @@ from datetime import datetime
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QLabel, QVBoxLayout
 
+from app.core.dates import long_date
 from app.widgets.base import BaseWidget, PropertyDef
 
 
@@ -51,7 +52,7 @@ class ClockWidget(BaseWidget):
             fmt = fmt.replace("%H", "%I") + " %p"
         self.time_label.setText(now.strftime(fmt))
         if self.get_prop("show_date", True):
-            self.date_label.setText(now.strftime("%A, %d. %B"))
+            self.date_label.setText(long_date(now))
             self.date_label.show()
         else:
             self.date_label.hide()

@@ -1,0 +1,11 @@
+{
+  "id": "claude_messages",
+  "name": "Claude Nachrichten",
+  "version": "1.0.0",
+  "description": "Zeigt Nachrichten von Claude groß an, weckt das Display und sendet deine Antwort an Home Assistant.",
+  "author": "HomePanel",
+  "enabled": true,
+  "category": "apps",
+  "requires": [],
+  "icon": "message"
+}

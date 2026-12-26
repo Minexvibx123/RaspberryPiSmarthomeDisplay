@@ -6,13 +6,14 @@ from datetime import datetime, timedelta, timezone
 from html import unescape
 import re
 
-from PySide6.QtCore import QThread, Qt, Signal
+from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit,
+    QComboBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit,
     QTableWidget, QTableWidgetItem, QWidget,
 )
 
-from app.apps.kit import AppContext, AppPage, big_button, card
+from app.core.dates import short_date
+from app.apps.kit import AppContext, AppPage, big_button
 from app.core.http_fetch import fetch
 
 _WEATHER = {0: "Klar", 1: "Überwiegend klar", 2: "Teils bewölkt", 3: "Bedeckt", 45: "Nebel", 48: "Reifnebel",
@@ -30,78 +31,6 @@ def _home_location(ctx: AppContext) -> tuple[float, float, str]:
     if zone and zone.attributes.get("latitude") is not None:
         return float(zone.attributes["latitude"]), float(zone.attributes["longitude"]), "Zuhause"
     return 52.52, 13.405, "Berlin"
-
-
-def weather(ctx: AppContext) -> QWidget:
-    page = AppPage("Wetter")
-    search = QLineEdit()
-    search.setPlaceholderText("Ort suchen und Enter drücken")
-    status, now, forecast = QLabel("Lade Wetter …"), QLabel(), QGridLayout()
-    now.setStyleSheet("font-size: 34px; font-weight: 800;")
-    forecast.setSpacing(10)
-
-    def show(data: dict, place: str) -> None:
-        current, daily = data.get("current", {}), data.get("daily", {})
-        status.setText(place)
-        text = _WEATHER.get(current.get("weather_code"), "–")
-        now.setText(f"{current.get('temperature_2m', '–')} °C · {text}\n"
-                    f"gefühlt {current.get('apparent_temperature', '–')} °C · Wind {current.get('wind_speed_10m', '–')} km/h"
-                    f" · Feuchte {current.get('relative_humidity_2m', '–')} %")
-        while forecast.count():
-            item = forecast.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-        for index, day in enumerate(daily.get("time", [])[:7]):
-            frame, layout = card()
-            name = datetime.fromisoformat(day).strftime("%a %d.%m.")
-            for line, style in ((name, "font-weight: 700;"),
-                                (_WEATHER.get(daily["weather_code"][index], "–"), ""),
-                                (f"{daily['temperature_2m_max'][index]:.0f}° / {daily['temperature_2m_min'][index]:.0f}°",
-                                 "font-size: 18px; font-weight: 800;"),
-                                (f"Regen {daily['precipitation_sum'][index]:.1f} mm", "")):
-                label = QLabel(line)
-                label.setStyleSheet(style)
-                label.setWordWrap(True)
-                layout.addWidget(label)
-            forecast.addWidget(frame, 0, index)
-
-    def load() -> None:
-        lat, lon, place = _home_location(ctx)
-        status.setText("Lade Wetter …")
-        fetch("https://api.open-meteo.com/v1/forecast", lambda data: show(data, place),
-              lambda error: status.setText(f"Wetter nicht verfügbar: {error}"), params={
-                  "latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": 7,
-                  "current": "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m",
-                  "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum"}, parent=page)
-
-    def find_place() -> None:
-        name = search.text().strip()
-        if not name:
-            return
-
-        def found(data: dict) -> None:
-            results = data.get("results") or []
-            if not results:
-                status.setText("Ort nicht gefunden.")
-                return
-            first = results[0]
-            ctx.save("lat", first["latitude"])
-            ctx.save("lon", first["longitude"])
-            ctx.save("place", f"{first['name']}, {first.get('country', '')}")
-            load()
-
-        fetch("https://geocoding-api.open-meteo.com/v1/search", found, lambda e: status.setText(f"Suche fehlgeschlagen: {e}"),
-              params={"name": name, "count": 1, "language": "de"}, parent=page)
-
-    search.returnPressed.connect(find_place)
-    page.root.addWidget(search)
-    page.root.addWidget(status)
-    page.root.addWidget(now)
-    page.root.addLayout(forecast)
-    page.root.addStretch(1)
-    page.root.addWidget(big_button("Aktualisieren", load, "primary"))
-    load()
-    return page
 
 
 FEEDS = {"Tagesschau": "https://www.tagesschau.de/index~rss2.xml",

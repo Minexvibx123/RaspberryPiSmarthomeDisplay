@@ -8,11 +8,11 @@ import random
 from datetime import datetime, date
 from pathlib import Path
 
-from PySide6.QtCore import QDate, QPointF, QTimer, Qt
+from PySide6.QtCore import QDate, QLocale, QPointF, QTimer, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QTextCharFormat
 from PySide6.QtWidgets import (
     QApplication, QCalendarWidget, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QProgressBar, QPushButton, QSlider,
+    QLineEdit, QListWidget, QPlainTextEdit, QProgressBar, QPushButton, QSlider,
     QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -281,7 +281,7 @@ def calendar_app(ctx: AppContext) -> QWidget:
     def select_day() -> None:
         selected = calendar.selectedDate()
         current["key"] = date(selected.year(), selected.month(), selected.day()).isoformat()
-        heading.setText(selected.toString("dddd, d. MMMM yyyy"))
+        heading.setText(QLocale().toString(selected, "dddd, d. MMMM yyyy"))
         editor.blockSignals(True)
         editor.setPlainText(data.get(current["key"], ""))
         editor.blockSignals(False)
@@ -429,56 +429,6 @@ def paint(ctx: AppContext) -> QWidget:
     page.root.addWidget(width)
     page.root.addWidget(canvas, 1)
     page.root.addLayout(actions)
-    return page
-
-
-def lists(ctx: AppContext) -> QWidget:
-    page = AppPage("Listen")
-    tabs = QTabWidget()
-    data: dict = ctx.load("lists", {"Einkaufen": [], "Aufgaben": []})
-    widgets: dict[str, QListWidget] = {}
-
-    def save() -> None:
-        ctx.save("lists", {name: [[box.item(i).text(), box.item(i).checkState() == Qt.CheckState.Checked]
-                                  for i in range(box.count())] for name, box in widgets.items()})
-
-    def add_item(box: QListWidget, text: str, done: bool = False) -> None:
-        item = QListWidgetItem(text)
-        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-        item.setCheckState(Qt.CheckState.Checked if done else Qt.CheckState.Unchecked)
-        box.addItem(item)
-
-    for name, entries in data.items():
-        tab = QWidget()
-        layout = QVBoxLayout(tab)
-        box, entry = QListWidget(), QLineEdit()
-        entry.setPlaceholderText("Neuer Eintrag – mit Enter hinzufügen")
-        for text, done in entries:
-            add_item(box, text, done)
-        widgets[name] = box
-
-        def submit(b=box, e=entry) -> None:
-            if e.text().strip():
-                add_item(b, e.text().strip())
-                e.clear()
-                save()
-
-        def clear_done(b=box) -> None:
-            for index in reversed(range(b.count())):
-                if b.item(index).checkState() == Qt.CheckState.Checked:
-                    b.takeItem(index)
-            save()
-
-        entry.returnPressed.connect(submit)
-        box.itemChanged.connect(lambda _item: save())
-        buttons = QHBoxLayout()
-        buttons.addWidget(big_button("Hinzufügen", submit, "primary"))
-        buttons.addWidget(big_button("Erledigte löschen", clear_done))
-        layout.addWidget(entry)
-        layout.addLayout(buttons)
-        layout.addWidget(box, 1)
-        tabs.addTab(tab, name)
-    page.root.addWidget(tabs, 1)
     return page
 
 

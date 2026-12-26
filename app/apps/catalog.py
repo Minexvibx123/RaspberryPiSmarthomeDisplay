@@ -1,13 +1,16 @@
 """One catalogue for bundled apps, plugin apps and apps installed from repositories."""
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QObject, Signal
 
-from app.apps import games, home, internet, tools
+from app.widgets.icons import ICON_NAMES
+from app.apps import arcade, forecast, games, home, household, internet, rooms, tools
 from app.apps.kit import AppContext
 
 REPO_MARKER = ".homepanel-repo"
@@ -47,12 +50,18 @@ def _board(key: str, name: str, description: str, icon: str, default: bool = Fal
     return BuiltinApp(f"board_{key}", name, description, "Smart Home", icon, home.board_factory(key), default)
 
 
+def _devices(key: str, name: str, description: str, icon: str, default: bool = False) -> BuiltinApp:
+    return BuiltinApp(f"board_{key}", name, description, "Smart Home", icon, rooms.device_board(name, home.BOARDS[key]().select), default)
+
+
 BUILTIN_APPS: list[BuiltinApp] = [
-    _board("lights", "Lichter", "Alle Lampen und Lichtschalter mit An, Aus und Dimmen.", "bulb", True),
-    _board("switches", "Schalter", "Steckdosen und Schalter aus Home Assistant.", "power"),
+    BuiltinApp("rooms", "Räume", "Licht, Rollläden, Heizung und Musik nach Zimmern sortiert.", "Smart Home", "sofa", rooms.RoomsPage, True),
+    _devices("lights", "Lichter", "Alle Lampen und Lichtschalter mit Dimmer.", "bulb", True),
+    _devices("switches", "Schalter", "Steckdosen und Schalter aus Home Assistant.", "power"),
     _board("scenes", "Szenen & Skripte", "Szenen und Skripte mit einem Tipp starten.", "scene", True),
-    _board("climate", "Heizung & Klima", "Solltemperatur einstellen und Geräte schalten.", "thermometer", True),
-    _board("covers", "Rollläden", "Rollläden öffnen, stoppen und schließen.", "blinds", True),
+    BuiltinApp("board_climate", "Heizung & Klima", "Drehrad für die Temperatur, Betriebsart und Gebläse.", "Smart Home", "thermometer", rooms.ClimatePage, True),
+    _devices("covers", "Rollläden", "Rollläden öffnen, stoppen oder auf eine Höhe fahren.", "blinds", True),
+    BuiltinApp("house_check", "Haus-Check", "Warnungen, offene Türen, leere Batterien, Ausfälle und Updates.", "Smart Home", "shield", household.HouseCheckPage, True),
     _board("automations", "Automationen", "Automationen ein- und ausschalten oder auslösen.", "gear"),
     _board("batteries", "Batterien", "Ladestand aller Batteriesensoren, schwächste zuerst.", "battery"),
     _board("presence", "Anwesenheit", "Wer ist zuhause? Personen und Geräte.", "person"),
@@ -62,24 +71,37 @@ BUILTIN_APPS: list[BuiltinApp] = [
     BuiltinApp("logbook", "Verlauf", "Letzte Ereignisse aus dem Home-Assistant-Logbuch.", "Smart Home", "list", internet.logbook),
     BuiltinApp("calculator", "Rechner", "Taschenrechner mit Klammern und Potenzen.", "Werkzeuge", "gauge", tools.calculator, True),
     BuiltinApp("notes", "Notizen", "Gemeinsamer Notizzettel, wird automatisch gespeichert.", "Werkzeuge", "list", tools.notes, True),
-    BuiltinApp("stopwatch_timer", "Timer & Stoppuhr", "Küchentimer und Stoppuhr mit Runden.", "Werkzeuge", "clock", tools.stopwatch_timer, True),
+    BuiltinApp("alarm_clock", "Wecker & Timer", "Wecken mit Musik, mehrere Timer gleichzeitig.", "Werkzeuge", "bell", household.AlarmPage, True),
+    BuiltinApp("stopwatch_timer", "Stoppuhr", "Stoppuhr mit Runden und einfacher Timer.", "Werkzeuge", "clock", tools.stopwatch_timer, True),
     BuiltinApp("world_clock", "Weltuhr", "Uhrzeiten in zehn Städten der Welt.", "Werkzeuge", "clock", tools.world_clock),
     BuiltinApp("calendar_notes", "Kalender", "Monatskalender mit Notizen pro Tag.", "Werkzeuge", "calendar", tools.calendar_app),
     BuiltinApp("unit_converter", "Umrechner", "Länge, Gewicht, Volumen, Temperatur und mehr.", "Werkzeuge", "gauge", tools.unit_converter),
     BuiltinApp("dice", "Würfel & Zufall", "Würfel, Münze und Entscheidungshilfe.", "Familie & Spiele", "star", tools.dice),
     BuiltinApp("paint", "Zeichenbrett", "Mit dem Finger malen, in Farben und Strichstärken.", "Familie & Spiele", "smile", tools.paint),
-    BuiltinApp("lists", "Listen", "Einkaufs- und Aufgabenliste zum Abhaken.", "Werkzeuge", "list", tools.lists, True),
+    BuiltinApp("lists", "Listen", "Listen zum Abhaken, auch gemeinsam mit Home Assistant.", "Werkzeuge", "check", household.ListsPage, True),
     BuiltinApp("pomodoro", "Fokus-Timer", "Pomodoro: 25 Minuten Fokus, dann Pause.", "Werkzeuge", "clock", tools.pomodoro),
     BuiltinApp("cleaning", "Display reinigen", "Einfarbige Fläche zum Putzen, auch als Taschenlampe.", "Werkzeuge", "sun", tools.cleaning),
     BuiltinApp("photo_frame", "Fotorahmen", "Diashow aus einem Bilderordner.", "Familie & Spiele", "camera", tools.photo_frame),
     BuiltinApp("counters", "Zähler", "Beliebige Strichlisten und Zähler.", "Werkzeuge", "list", tools.counters),
     BuiltinApp("tictactoe", "Tic-Tac-Toe", "Gegen den Computer oder zu zweit.", "Familie & Spiele", "star", games.tictactoe),
     BuiltinApp("memory", "Memory", "Finde alle Kartenpaare in möglichst wenigen Zügen.", "Familie & Spiele", "smile", games.memory),
-    BuiltinApp("weather", "Wetter", "Aktuelles Wetter und 7-Tage-Vorhersage für jeden Ort.", "Internet", "cloud", internet.weather, True),
+    BuiltinApp("game_2048", "2048", "Zahlen wischen und verbinden, bis 2048 erreicht ist.", "Familie & Spiele", "apps", arcade.Game2048, True),
+    BuiltinApp("connect_four", "Vier gewinnt", "Gegen den Computer oder zu zweit.", "Familie & Spiele", "coin", arcade.ConnectFour, True),
+    BuiltinApp("weather", "Wetter", "Temperaturkurve, Regen und sieben Tage für jeden Ort.", "Internet", "cloud", forecast.WeatherPage, True),
     BuiltinApp("news", "Nachrichten", "Schlagzeilen von Tagesschau und Spiegel.", "Internet", "quote", internet.news),
     BuiltinApp("network_scan", "Netzwerk-Scanner", "Aktive Geräte im Heimnetz finden (nur Ping).", "Internet", "wifi", internet.network_scan),
 ]
 _BUILTIN_BY_ID = {app.id: app for app in BUILTIN_APPS}
+
+
+@lru_cache(maxsize=None)
+def _plugin_icon(plugin_dir) -> str:
+    """Optional "icon" of the manifest; unknown names fall back to the apps symbol."""
+    try:
+        name = json.loads((Path(plugin_dir) / "manifest.json").read_text(encoding="utf-8")).get("icon")
+    except (OSError, ValueError, AttributeError):
+        name = None
+    return name if name in ICON_NAMES else "apps"
 
 
 class AppCatalog(QObject):
@@ -103,7 +125,7 @@ class AppCatalog(QObject):
             if info.category != "apps" and not from_repo:
                 continue
             result.append(AppEntry(
-                info.id, info.name, info.description, "Erweiterungen", "gear", info.version,
+                info.id, info.name, info.description, "Erweiterungen", _plugin_icon(info.plugin_dir), info.version,
                 info.author or "Unbekannt", "repo" if from_repo else "plugin",
                 info.state in ("enabled", "error"), info.error or "",
             ))

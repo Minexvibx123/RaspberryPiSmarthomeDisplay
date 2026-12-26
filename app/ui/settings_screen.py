@@ -6,19 +6,59 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+    QButtonGroup, QCheckBox, QComboBox, QDialog, QGridLayout, QScrollArea, QStackedWidget, QDialogButtonBox, QDoubleSpinBox,
     QColorDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSlider, QSpinBox,
-    QTabWidget, QVBoxLayout, QWidget,
+    QVBoxLayout, QWidget,
 )
 
 from app.core.homeassistant import HomeAssistantClient
-from app.ui.themes import BUILT_IN_THEMES, build_stylesheet
+from app.ui import design
+from app.ui.shell import Icon, clear_layout, enable_touch_scroll
 from app.ui.workflow_editor import WorkflowManagerWidget
 from app.widgets.icons import ICON_PACKS
+
+
+STATES = {"enabled": "aktiv", "disabled": "deaktiviert", "error": "Fehler"}
+
+
+class ThemeButton(QPushButton):
+    """Small preview of a theme: background, card, accent and text colour."""
+
+    def __init__(self, name: str, config: dict, active: bool, parent=None):
+        super().__init__(parent)
+        self.theme_name, self.config, self.active = name, config, active
+        self.setObjectName("themeCard")
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAccessibleName(f"Design {name}")
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        colors = {key: QColor(self.config.get(key, "#888888")) for key in ("background", "surface", "primary", "accent", "text")}
+        frame = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        painter.setPen(QColor(design.token("primary")) if self.active else QColor(128, 128, 128, 70))
+        pen = painter.pen()
+        pen.setWidth(3 if self.active else 1)
+        painter.setPen(pen)
+        painter.setBrush(colors["background"])
+        painter.drawRoundedRect(frame, 18, 18)
+        painter.setPen(Qt.PenStyle.NoPen)
+        card = QRectF(14, 14, self.width() - 28, self.height() - 56)
+        painter.setBrush(colors["surface"])
+        painter.drawRoundedRect(card, 11, 11)
+        painter.setBrush(colors["primary"])
+        painter.drawRoundedRect(QRectF(card.left() + 12, card.center().y() - 6, card.width() * 0.42, 12), 6, 6)
+        painter.setBrush(colors["accent"])
+        painter.drawEllipse(QRectF(card.right() - 32, card.center().y() - 9, 18, 18))
+        painter.setPen(QColor(design.readable(colors["text"], colors["background"])))
+        font = self.font()
+        font.setPixelSize(14)
+        painter.setFont(font)
+        painter.drawText(QRectF(10, self.height() - 38, self.width() - 20, 28), Qt.AlignmentFlag.AlignCenter, self.theme_name)
 
 
 class SettingsScreen(QWidget):
@@ -34,21 +74,80 @@ class SettingsScreen(QWidget):
         self.on_icon_pack_changed = on_icon_pack_changed
 
         root = QVBoxLayout(self)
-        title = QLabel("Einstellungen")
-        title.setStyleSheet("font-size: 22px; font-weight: 800;")
-        root.addWidget(title)
-
-        tabs = QTabWidget()
-        tabs.addTab(self._build_general_tab(), "Allgemein")
-        tabs.addTab(self._build_ha_tab(), "Home Assistant")
-        tabs.addTab(self._build_theme_tab(), "Design")
-        tabs.addTab(self._build_standby_tab(), "Standby & Display")
-        tabs.addTab(self._build_plugins_tab(), "Plugins")
+        root.setContentsMargins(20, 0, 20, 12)
+        columns = QHBoxLayout()
+        columns.setSpacing(18)
+        root.addLayout(columns, 1)
         self.workflow_manager = WorkflowManagerWidget(self.db)
-        tabs.addTab(self.workflow_manager, "Automationen")
-        tabs.addTab(self._build_security_tab(), "Sicherheit")
-        tabs.addTab(self._build_backup_tab(), "Backup")
-        root.addWidget(tabs, 1)
+        sections = [
+            ("Allgemein", "gear", self._build_general_tab()),
+            ("Home Assistant", "home", self._build_ha_tab()),
+            ("Design", "palette", self._build_theme_tab()),
+            ("Standby & Display", "night", self._build_standby_tab()),
+            ("Plugins", "apps", self._build_plugins_tab()),
+            ("Automationen", "scene", self.workflow_manager),
+            ("Sicherheit", "shield", self._build_security_tab()),
+            ("Backup", "archive", self._build_backup_tab()),
+        ]
+        menu_host = QWidget()
+        menu = QVBoxLayout(menu_host)
+        menu.setContentsMargins(0, 0, 0, 0)
+        menu.setSpacing(4)
+        self.pages = QStackedWidget()
+        self._rows = QButtonGroup(self)
+        for index, (name, icon, content) in enumerate(sections):
+            row = QPushButton()
+            row.setObjectName("settingsRow")
+            row.setCheckable(True)
+            row.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            row.setAccessibleName(name)
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(18, 0, 14, 0)
+            row_layout.setSpacing(16)
+            label = QLabel(name)
+            label.setObjectName("settingsRowTitle")
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            row_layout.addWidget(Icon(icon, 24))
+            row_layout.addWidget(label, 1)
+            row.clicked.connect(lambda _checked=False, i=index: self.show_section(i))
+            self._rows.addButton(row, index)
+            menu.addWidget(row)
+
+            pane = QWidget()
+            pane.setObjectName("settingsPane")
+            pane.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+            pane_layout = QVBoxLayout(pane)
+            pane_layout.setContentsMargins(26, 20, 26, 20)
+            pane_layout.setSpacing(12)
+            heading = QLabel(name)
+            heading.setObjectName("sectionTitle")
+            pane_layout.addWidget(heading)
+            pane_layout.addWidget(content, 1)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(pane)
+            self.pages.addWidget(scroll)
+        menu.addStretch(1)
+        menu_scroll = enable_touch_scroll(QScrollArea())
+        menu_scroll.setWidgetResizable(True)
+        menu_scroll.setFixedWidth(290)
+        menu_scroll.setWidget(menu_host)
+        columns.addWidget(menu_scroll)
+        columns.addWidget(self.pages, 1)
+        self.show_section(0)
+
+    def show_section(self, index: int) -> None:
+        self._rows.button(index).setChecked(True)
+        self.pages.setCurrentIndex(index)
+
+    @staticmethod
+    def _choice(options: list[tuple[str, str]], current: str, on_change) -> QComboBox:
+        combo = QComboBox()
+        for label, value in options:
+            combo.addItem(label, value)
+        combo.setCurrentIndex(max(0, combo.findData(current)))
+        combo.currentIndexChanged.connect(lambda index: on_change(combo.itemData(index)))
+        return combo
 
     # ------------------------------------------------------------------ #
     def _build_general_tab(self) -> QWidget:
@@ -60,16 +159,12 @@ class SettingsScreen(QWidget):
         lang_combo.currentTextChanged.connect(lambda t: setattr(self.settings, "language", "de" if t == "Deutsch" else "en"))
         form.addRow("Sprache", lang_combo)
 
-        nav_combo = QComboBox()
-        nav_combo.addItems(["bottom", "sidebar"])
-        nav_combo.setCurrentText(self.settings.navigation_style)
-        nav_combo.currentTextChanged.connect(lambda t: setattr(self.settings, "navigation_style", t))
+        nav_combo = self._choice([("Unten", "bottom"), ("Seitlich", "sidebar")], self.settings.navigation_style,
+                                 lambda v: setattr(self.settings, "navigation_style", v))
         form.addRow("Navigation", nav_combo)
 
-        orient_combo = QComboBox()
-        orient_combo.addItems(["landscape", "portrait"])
-        orient_combo.setCurrentText(self.settings.orientation)
-        orient_combo.currentTextChanged.connect(lambda t: setattr(self.settings, "orientation", t))
+        orient_combo = self._choice([("Querformat", "landscape"), ("Hochformat", "portrait")], self.settings.orientation,
+                                    lambda v: setattr(self.settings, "orientation", v))
         form.addRow("Ausrichtung", orient_combo)
         orient_hint = QLabel("Nach dem Ändern HomePanel neu starten (und ggf. den Bildschirm per config.txt drehen).")
         orient_hint.setWordWrap(True)
@@ -124,7 +219,9 @@ class SettingsScreen(QWidget):
         browse_background_btn = QPushButton("Durchsuchen…")
         browse_background_btn.clicked.connect(self._pick_screensaver_background)
         clear_background_btn = QPushButton("✕")
-        clear_background_btn.setFixedWidth(28)
+        clear_background_btn.setObjectName("iconButton")
+        clear_background_btn.setFixedSize(44, 44)
+        clear_background_btn.setAccessibleName("Hintergrundbild entfernen")
         clear_background_btn.clicked.connect(self._clear_screensaver_background)
         background_row.addWidget(self.screensaver_background_edit, 1)
         background_row.addWidget(browse_background_btn)
@@ -186,7 +283,7 @@ class SettingsScreen(QWidget):
             return
         self._plugin_list.clear()
         for info in self.plugin_manager.list_plugins():
-            text = f"{info.name} v{info.version} [{info.state}]"
+            text = f"{info.name} v{info.version} · {STATES.get(info.state, info.state)}"
             if info.error:
                 text += f" \u2014 {info.error}"
             item = QListWidgetItem(text)
@@ -316,13 +413,10 @@ class SettingsScreen(QWidget):
     def _build_theme_tab(self) -> QWidget:
         w = QWidget()
         v = QVBoxLayout(w)
-        v.addWidget(QLabel("Theme auswählen"))
-        row = QHBoxLayout()
-        for theme in self.theme_manager.all_themes():
-            btn = QPushButton(theme.name)
-            btn.clicked.connect(lambda checked=False, t=theme: self._apply_theme(t))
-            row.addWidget(btn)
-        v.addLayout(row)
+        self.theme_grid = QGridLayout()
+        self.theme_grid.setSpacing(12)
+        v.addLayout(self.theme_grid)
+        self.refresh_themes()
 
         edit_theme_btn = QPushButton("Theme bearbeiten")
         edit_theme_btn.clicked.connect(self._edit_theme)
@@ -330,10 +424,8 @@ class SettingsScreen(QWidget):
 
         mode_row = QHBoxLayout()
         mode_row.addWidget(QLabel("Modus"))
-        mode_combo = QComboBox()
-        mode_combo.addItems(["dark", "light", "auto"])
-        mode_combo.setCurrentText(self.settings.theme_mode)
-        mode_combo.currentTextChanged.connect(lambda t: setattr(self.settings, "theme_mode", t))
+        mode_combo = self._choice([("Dunkel", "dark"), ("Hell", "light"), ("Automatisch (7–19 Uhr hell)", "auto")],
+                                  self.settings.theme_mode, lambda value: setattr(self.settings, "theme_mode", value))
         mode_row.addWidget(mode_combo)
         v.addLayout(mode_row)
 
@@ -352,6 +444,14 @@ class SettingsScreen(QWidget):
         v.addLayout(icon_row)
         v.addStretch()
         return w
+
+    def refresh_themes(self) -> None:
+        clear_layout(self.theme_grid)
+        active = self.theme_manager.active().get("name")
+        for index, theme in enumerate(self.theme_manager.all_themes()):
+            button = ThemeButton(theme.name, theme.config, theme.config.get("name") == active)
+            button.clicked.connect(lambda _checked=False, t=theme: self._apply_theme(t))
+            self.theme_grid.addWidget(button, index // 4, index % 4)
 
     def _save_icon_pack(self, pack_id: str) -> None:
         self.db.set_setting("icon_pack", pack_id)
@@ -422,6 +522,7 @@ class SettingsScreen(QWidget):
             self.theme_manager.apply(self.app, updated)
             if self.on_theme_applied:
                 self.on_theme_applied()
+            self.refresh_themes()
             dialog.accept()
 
         buttons.accepted.connect(save_theme)
@@ -471,6 +572,7 @@ class SettingsScreen(QWidget):
     def _apply_theme(self, theme) -> None:
         self.theme_manager.set_active(theme.id)
         self.theme_manager.apply(self.app, theme.config)
+        self.refresh_themes()
         if self.on_theme_applied:
             self.on_theme_applied()
 
